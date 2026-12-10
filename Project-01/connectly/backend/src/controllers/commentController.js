@@ -1,0 +1,71 @@
+import mongoose from "mongoose";
+import Comment from "../models/Comment.js";
+import Post from "../models/Post.js";
+
+// Create a new comment
+export const createComment = async (req, res) => {
+  try {
+    const { postId } = req.params;
+    const { content } = req.body;
+
+    if (!mongoose.Types.ObjectId.isValid(postId)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid post ID.",
+      });
+    }
+
+    if (!content || typeof content !== "string" || !content.trim()) {
+      return res.status(400).json({
+        success: false,
+        message: "Comment content is required.",
+      });
+    }
+
+    if (content.trim().length > 1000) {
+      return res.status(400).json({
+        success: false,
+        message: "Comment cannot exceed 1000 characters.",
+      });
+    }
+
+    const post = await Post.findById(postId);
+
+    if (!post) {
+      return res.status(404).json({
+        success: false,
+        message: "Post not found.",
+      });
+    }
+
+    const comment = await Comment.create({
+      content: content.trim(),
+      author: req.user._id,
+      post: postId,
+    });
+
+    const populatedComment = await Comment.findById(comment._id)
+      .populate("author", "username fullName avatar")
+      .populate("post", "_id content");
+
+    return res.status(201).json({
+      success: true,
+      message: "Comment added successfully!",
+      comment: populatedComment,
+    });
+  } catch (error) {
+    console.error("Create Comment Error:", error.message);
+
+    if (error.name === "ValidationError") {
+      return res.status(400).json({
+        success: false,
+        message: error.message,
+      });
+    }
+
+    return res.status(500).json({
+      success: false,
+      message: "Server error while creating comment.",
+    });
+  }
+};
