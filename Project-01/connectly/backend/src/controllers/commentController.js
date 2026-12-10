@@ -71,3 +71,43 @@ export const createComment = async (req, res) => {
     });
   }
 };
+
+// Get all comments for a post
+export const getCommentsByPost = async (req, res) => {
+  try {
+    const { postId } = req.params;
+
+    if (!mongoose.Types.ObjectId.isValid(postId)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid post ID.",
+      });
+    }
+
+    const post = await Post.findById(postId);
+
+    if (!post) {
+      return res.status(404).json({
+        success: false,
+        message: "Post not found.",
+      });
+    }
+
+    const comments = await Comment.find({ post: postId })
+      .populate("author", "username fullName avatar")
+      .sort({ createdAt: -1 });
+
+    return res.status(200).json({
+      success: true,
+      count: comments.length,
+      comments,
+    });
+  } catch (error) {
+    console.error("Fetch Comments Error:", error.message);
+
+    return res.status(500).json({
+      success: false,
+      message: "Server error while fetching comments.",
+    });
+  }
+};
