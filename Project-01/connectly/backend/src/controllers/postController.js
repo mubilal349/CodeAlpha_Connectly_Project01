@@ -1,3 +1,4 @@
+import mongoose from "mongoose";
 import Post from "../models/Post.js";
 
 // Create a new post
@@ -103,6 +104,204 @@ export const getPostById = async (req, res) => {
     return res.status(500).json({
       success: false,
       message: "Server error while fetching post.",
+    });
+  }
+};
+
+export const updatePost = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { content, image } = req.body;
+
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid post ID.",
+      });
+    }
+
+    if (content === undefined && image === undefined) {
+      return res.status(400).json({
+        success: false,
+        message: "Provide content or image to update.",
+      });
+    }
+
+    const post = await Post.findById(id);
+
+    if (!post) {
+      return res.status(404).json({
+        success: false,
+        message: "Post not found.",
+      });
+    }
+
+    if (post.author.toString() !== req.user._id.toString()) {
+      return res.status(403).json({
+        success: false,
+        message: "You are not authorized to update this post.",
+      });
+    }
+
+    if (content !== undefined) {
+      post.content = typeof content === "string" ? content.trim() : "";
+    }
+
+    if (image !== undefined) {
+      post.image = typeof image === "string" ? image.trim() : "";
+    }
+
+    await post.save();
+
+    const updatedPost = await Post.findById(post._id)
+      .populate("author", "username fullName avatar")
+      .populate("likes", "username fullName avatar");
+
+    return res.status(200).json({
+      success: true,
+      message: "Post updated successfully!",
+      post: updatedPost,
+    });
+  } catch (error) {
+    console.error("Update Post Error:", error.message);
+
+    if (error.name === "ValidationError") {
+      return res.status(400).json({
+        success: false,
+        message: error.message,
+      });
+    }
+
+    return res.status(500).json({
+      success: false,
+      message: "Server error while updating post.",
+    });
+  }
+};
+
+export const deletePost = async (req, res) => {
+  try {
+    const { id } = req.params;
+
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid post ID.",
+      });
+    }
+
+    const post = await Post.findById(id);
+
+    if (!post) {
+      return res.status(404).json({
+        success: false,
+        message: "Post not found.",
+      });
+    }
+
+    if (post.author.toString() !== req.user._id.toString()) {
+      return res.status(403).json({
+        success: false,
+        message: "You are not authorized to delete this post.",
+      });
+    }
+
+    await post.deleteOne();
+
+    return res.status(200).json({
+      success: true,
+      message: "Post deleted successfully!",
+    });
+  } catch (error) {
+    console.error("Delete Post Error:", error.message);
+
+    return res.status(500).json({
+      success: false,
+      message: "Server error while deleting post.",
+    });
+  }
+};
+
+export const likePost = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const userId = req.user._id;
+
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid post ID.",
+      });
+    }
+
+    const post = await Post.findByIdAndUpdate(
+      id,
+      { $addToSet: { likes: userId } },
+      { new: true },
+    )
+      .populate("author", "username fullName avatar")
+      .populate("likes", "username fullName avatar");
+
+    if (!post) {
+      return res.status(404).json({
+        success: false,
+        message: "Post not found.",
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: "Post liked successfully!",
+      post,
+    });
+  } catch (error) {
+    console.error("Like Post Error:", error.message);
+
+    return res.status(500).json({
+      success: false,
+      message: "Server error while liking post.",
+    });
+  }
+};
+
+export const unlikePost = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const userId = req.user._id;
+
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid post ID.",
+      });
+    }
+
+    const post = await Post.findByIdAndUpdate(
+      id,
+      { $pull: { likes: userId } },
+      { new: true },
+    )
+      .populate("author", "username fullName avatar")
+      .populate("likes", "username fullName avatar");
+
+    if (!post) {
+      return res.status(404).json({
+        success: false,
+        message: "Post not found.",
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: "Post unliked successfully!",
+      post,
+    });
+  } catch (error) {
+    console.error("Unlike Post Error:", error.message);
+
+    return res.status(500).json({
+      success: false,
+      message: "Server error while unliking post.",
     });
   }
 };
