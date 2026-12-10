@@ -111,3 +111,70 @@ export const getCommentsByPost = async (req, res) => {
     });
   }
 };
+
+// Update an existing comment
+export const updateComment = async (req, res) => {
+  try {
+    const { commentId } = req.params;
+    const { content } = req.body;
+
+    if (!mongoose.Types.ObjectId.isValid(commentId)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid comment ID.",
+      });
+    }
+
+    if (!content || typeof content !== "string" || !content.trim()) {
+      return res.status(400).json({
+        success: false,
+        message: "Comment content is required.",
+      });
+    }
+
+    const trimmedContent = content.trim();
+
+    if (trimmedContent.length > 1000) {
+      return res.status(400).json({
+        success: false,
+        message: "Comment cannot exceed 1000 characters.",
+      });
+    }
+
+    const comment = await Comment.findById(commentId);
+
+    if (!comment) {
+      return res.status(404).json({
+        success: false,
+        message: "Comment not found.",
+      });
+    }
+
+    if (comment.author.toString() !== req.user._id.toString()) {
+      return res.status(403).json({
+        success: false,
+        message: "You are not allowed to update this comment.",
+      });
+    }
+
+    comment.content = trimmedContent;
+    await comment.save();
+
+    const updatedComment = await Comment.findById(commentId)
+      .populate("author", "username fullName avatar")
+      .populate("post", "_id content");
+
+    return res.status(200).json({
+      success: true,
+      message: "Comment updated successfully!",
+      comment: updatedComment,
+    });
+  } catch (error) {
+    console.error("Update Comment Error:", error.message);
+
+    return res.status(500).json({
+      success: false,
+      message: "Server error while updating comment.",
+    });
+  }
+};
