@@ -67,3 +67,42 @@ export const getAllPosts = async (req, res) => {
     });
   }
 };
+
+import mongoose from "mongoose";
+
+// Fetch a single post by ID
+export const getPostById = async (req, res) => {
+  try {
+    const { id } = req.params;
+
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid post ID.",
+      });
+    }
+
+    const post = await Post.findById(id)
+      .populate("author", "username fullName avatar")
+      .populate("likes", "username fullName avatar");
+
+    if (!post) {
+      return res.status(404).json({
+        success: false,
+        message: "Post not found.",
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      post,
+    });
+  } catch (error) {
+    console.error("Get Post By ID Error:", error.message);
+
+    return res.status(500).json({
+      success: false,
+      message: "Server error while fetching post.",
+    });
+  }
+};
