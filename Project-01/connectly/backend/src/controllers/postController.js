@@ -69,8 +69,6 @@ export const getAllPosts = async (req, res) => {
   }
 };
 
-import mongoose from "mongoose";
-
 // Fetch a single post by ID
 export const getPostById = async (req, res) => {
   try {
