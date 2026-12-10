@@ -4,6 +4,7 @@ import cors from "cors";
 import connectDB from "./config/db.js";
 
 import authRoutes from "./routes/authRoutes.js";
+import userRoutes from "./routes/userRoutes.js";
 
 import protect from "./middleware/authMiddleware.js";
 
@@ -23,6 +24,8 @@ app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
 // Request logger (development)
+
+app.use("/api/users", userRoutes);
 
 app.use("/api/auth", authRoutes);
 app.use((req, res, next) => {
