@@ -44,3 +44,26 @@ export const createPost = async (req, res) => {
     });
   }
 };
+
+// Fetch all posts
+export const getAllPosts = async (req, res) => {
+  try {
+    const posts = await Post.find()
+      .populate("author", "username fullName avatar")
+      .populate("likes", "username fullName avatar")
+      .sort({ createdAt: -1 });
+
+    return res.status(200).json({
+      success: true,
+      count: posts.length,
+      posts,
+    });
+  } catch (error) {
+    console.error("Get All Posts Error:", error.message);
+
+    return res.status(500).json({
+      success: false,
+      message: "Server error while fetching posts.",
+    });
+  }
+};
