@@ -1,10 +1,18 @@
 import express from "express";
-import { getCurrentUser } from "../controllers/userController.js";
+
+import {
+  getCurrentUser,
+  getUserProfile,
+} from "../controllers/userController.js";
+
 import protect from "../middleware/authMiddleware.js";
 
 const router = express.Router();
 
-// Protected route: Get logged-in user's profile
+// Get logged-in user
 router.get("/me", protect, getCurrentUser);
+
+// Get public user profile
+router.get("/:userId", getUserProfile);
 
 export default router;
