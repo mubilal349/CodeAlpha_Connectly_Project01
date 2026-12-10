@@ -22,7 +22,9 @@ export const createComment = async (req, res) => {
       });
     }
 
-    if (content.trim().length > 1000) {
+    const trimmedContent = content.trim();
+
+    if (trimmedContent.length > 1000) {
       return res.status(400).json({
         success: false,
         message: "Comment cannot exceed 1000 characters.",
@@ -39,7 +41,7 @@ export const createComment = async (req, res) => {
     }
 
     const comment = await Comment.create({
-      content: content.trim(),
+      content: trimmedContent,
       author: req.user._id,
       post: postId,
     });
