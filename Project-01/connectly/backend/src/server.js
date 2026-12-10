@@ -5,6 +5,8 @@ import connectDB from "./config/db.js";
 
 import authRoutes from "./routes/authRoutes.js";
 
+import protect from "./middleware/authMiddleware.js";
+
 dotenv.config();
 
 const app = express();
@@ -26,6 +28,14 @@ app.use("/api/auth", authRoutes);
 app.use((req, res, next) => {
   console.log(`${req.method} ${req.url}`);
   next();
+});
+
+app.get("/api/auth/me", protect, (req, res) => {
+  res.status(200).json({
+    success: true,
+    message: "Authenticated user retrieved successfully!",
+    user: req.user,
+  });
 });
 
 // Root route
