@@ -1,5 +1,6 @@
 import mongoose from "mongoose";
 import Post from "../models/Post.js";
+import Notification from "../models/Notification.js";
 
 // Create a new post
 export const createPost = async (req, res) => {
@@ -106,6 +107,7 @@ export const getPostById = async (req, res) => {
   }
 };
 
+// Update a post
 export const updatePost = async (req, res) => {
   try {
     const { id } = req.params;
@@ -177,6 +179,7 @@ export const updatePost = async (req, res) => {
   }
 };
 
+// Delete a post
 export const deletePost = async (req, res) => {
   try {
     const { id } = req.params;
@@ -220,6 +223,7 @@ export const deletePost = async (req, res) => {
   }
 };
 
+// Like a post
 export const likePost = async (req, res) => {
   try {
     const { id } = req.params;
@@ -232,25 +236,62 @@ export const likePost = async (req, res) => {
       });
     }
 
-    const post = await Post.findByIdAndUpdate(
-      id,
-      { $addToSet: { likes: userId } },
-      { new: true },
-    )
-      .populate("author", "username fullName avatar")
-      .populate("likes", "username fullName avatar");
+    // Only add the like if this user has not already liked the post.
+    const post = await Post.findOneAndUpdate(
+      {
+        _id: id,
+        likes: { $ne: userId },
+      },
+      {
+        $addToSet: { likes: userId },
+      },
+      {
+        new: true,
+      },
+    );
 
     if (!post) {
-      return res.status(404).json({
-        success: false,
-        message: "Post not found.",
+      const existingPost = await Post.findById(id);
+
+      if (!existingPost) {
+        return res.status(404).json({
+          success: false,
+          message: "Post not found.",
+        });
+      }
+
+      return res.status(200).json({
+        success: true,
+        message: "You have already liked this post.",
+        post: await Post.findById(id)
+          .populate("author", "username fullName avatar")
+          .populate("likes", "username fullName avatar"),
       });
     }
+
+    // Notify the post owner only when another user likes their post.
+    if (post.author.toString() !== userId.toString()) {
+      try {
+        await Notification.create({
+          recipient: post.author,
+          sender: userId,
+          type: "like",
+          post: post._id,
+        });
+      } catch (notificationError) {
+        // A notification failure should not undo a successful like.
+        console.error("Like Notification Error:", notificationError.message);
+      }
+    }
+
+    const populatedPost = await Post.findById(post._id)
+      .populate("author", "username fullName avatar")
+      .populate("likes", "username fullName avatar");
 
     return res.status(200).json({
       success: true,
       message: "Post liked successfully!",
-      post,
+      post: populatedPost,
     });
   } catch (error) {
     console.error("Like Post Error:", error.message);
@@ -262,6 +303,7 @@ export const likePost = async (req, res) => {
   }
 };
 
+// Unlike a post
 export const unlikePost = async (req, res) => {
   try {
     const { id } = req.params;

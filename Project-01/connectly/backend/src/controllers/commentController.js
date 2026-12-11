@@ -1,6 +1,7 @@
 import mongoose from "mongoose";
 import Comment from "../models/Comment.js";
 import Post from "../models/Post.js";
+import Notification from "../models/Notification.js";
 
 // Create a new comment
 export const createComment = async (req, res) => {
@@ -45,6 +46,21 @@ export const createComment = async (req, res) => {
       author: req.user._id,
       post: postId,
     });
+
+    // Notify the post owner when another user comments.
+    if (post.author.toString() !== req.user._id.toString()) {
+      try {
+        await Notification.create({
+          recipient: post.author,
+          sender: req.user._id,
+          type: "comment",
+          post: post._id,
+          comment: comment._id,
+        });
+      } catch (notificationError) {
+        console.error("Comment Notification Error:", notificationError.message);
+      }
+    }
 
     const populatedComment = await Comment.findById(comment._id)
       .populate("author", "username fullName avatar")

@@ -10,6 +10,7 @@ import postRoutes from "./routes/postRoutes.js";
 import commentRoutes from "./routes/commentRoutes.js";
 import feedRoutes from "./routes/feedRoutes.js";
 import followRoutes from "./routes/followRoutes.js";
+import notificationRoutes from "./routes/notificationRoutes.js";
 
 import protect from "./middleware/authMiddleware.js";
 
@@ -34,6 +35,7 @@ app.use("/api/posts", postRoutes);
 app.use("/api/comments", commentRoutes);
 app.use("/api/auth", authRoutes);
 app.use("/api/feed", feedRoutes);
+app.use("/api/notifications", notificationRoutes);
 
 app.get("/api/auth/me", protect, (req, res) => {
   res.status(200).json({

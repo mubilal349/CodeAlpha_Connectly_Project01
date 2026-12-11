@@ -1,5 +1,6 @@
 import mongoose from "mongoose";
 import User from "../models/User.js";
+import Notification from "../models/Notification.js";
 
 // Follow a user
 export const followUser = async (req, res) => {
@@ -50,6 +51,13 @@ export const followUser = async (req, res) => {
         $addToSet: { followers: currentUserId },
       }),
     ]);
+
+    // Create follow notification
+    await Notification.create({
+      recipient: targetUser._id,
+      sender: currentUserId,
+      type: "follow",
+    });
 
     return res.status(200).json({
       success: true,
