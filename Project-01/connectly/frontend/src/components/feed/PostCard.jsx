@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   Heart,
   MessageCircle,
@@ -8,9 +8,16 @@ import {
   Bookmark,
 } from "lucide-react";
 
+import { useAuth } from "../../context/AuthContext";
+import { likePost, unlikePost } from "../../services/postService";
+
 function PostCard({ post }) {
+  const { user } = useAuth();
+
   const [isLiked, setIsLiked] = useState(false);
   const [likesCount, setLikesCount] = useState(post.likes?.length || 0);
+  const [isLiking, setIsLiking] = useState(false);
+  const [likeError, setLikeError] = useState("");
   const [isSaved, setIsSaved] = useState(false);
 
   const authorName = post.author?.fullName || "Connectly User";
@@ -18,11 +25,42 @@ function PostCard({ post }) {
   const avatar = post.author?.avatar;
   const postImage = post.image;
 
-  const handleLike = () => {
-    setIsLiked((current) => {
-      setLikesCount((count) => count + (current ? -1 : 1));
-      return !current;
+  // Check whether the logged-in user has liked this post.
+  useEffect(() => {
+    const likes = post.likes || [];
+
+    const alreadyLiked = likes.some((like) => {
+      const likedUserId = like?._id || like;
+      return String(likedUserId) === String(user?._id);
     });
+
+    setIsLiked(alreadyLiked);
+    setLikesCount(likes.length);
+  }, [post._id, post.likes, user?._id]);
+
+  // Like or unlike a post using the backend API.
+  const handleLike = async () => {
+    if (isLiking) return;
+
+    setIsLiking(true);
+    setLikeError("");
+
+    try {
+      if (isLiked) {
+        await unlikePost(post._id);
+        setIsLiked(false);
+        setLikesCount((count) => Math.max(0, count - 1));
+      } else {
+        await likePost(post._id);
+        setIsLiked(true);
+        setLikesCount((count) => count + 1);
+      }
+    } catch (error) {
+      console.error("Unable to update post like:", error);
+      setLikeError(error.message || "Unable to update like. Please try again.");
+    } finally {
+      setIsLiking(false);
+    }
   };
 
   const handleShare = async () => {
@@ -123,12 +161,13 @@ function PostCard({ post }) {
         <button
           type="button"
           onClick={handleLike}
-          className={`flex flex-1 items-center justify-center gap-2 rounded-lg py-3 text-sm font-medium transition hover:bg-slate-50 dark:hover:bg-slate-800 ${
+          disabled={isLiking}
+          className={`flex flex-1 items-center justify-center gap-2 rounded-lg py-3 text-sm font-medium transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-60 dark:hover:bg-slate-800 ${
             isLiked ? "text-red-500" : "text-slate-600 dark:text-slate-300"
           }`}
         >
           <Heart size={19} fill={isLiked ? "currentColor" : "none"} />
-          Like
+          {isLiking ? "Please wait..." : "Like"}
         </button>
 
         <button
@@ -159,6 +198,11 @@ function PostCard({ post }) {
           <Bookmark size={19} fill={isSaved ? "currentColor" : "none"} />
         </button>
       </div>
+
+      {/* Like Error */}
+      {likeError && (
+        <p className="px-5 pb-3 text-xs text-red-500">{likeError}</p>
+      )}
     </article>
   );
 }
