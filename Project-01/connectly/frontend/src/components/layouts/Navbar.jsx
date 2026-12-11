@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Link, NavLink } from "react-router-dom";
 import { useTheme } from "../../context/ThemeContext";
+import { useAuth } from "../../context/AuthContext";
 import {
   Bell,
   Home,
@@ -10,10 +11,12 @@ import {
   X,
   Sun,
   Moon,
+  LogOut,
 } from "lucide-react";
 
 function Navbar() {
   const { theme, toggleTheme } = useTheme();
+  const { user, logout } = useAuth();
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
 
   const navLinkClass = ({ isActive }) =>
@@ -76,13 +79,39 @@ function Navbar() {
             <span className="absolute right-2 top-2 h-2 w-2 rounded-full bg-blue-600" />
           </button>
 
-          <button
-            type="button"
-            aria-label="Profile"
-            className="rounded-lg p-2.5 text-slate-600 transition-colors hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
-          >
-            <UserRound size={20} />
-          </button>
+          {user ? (
+            <div className="flex items-center gap-2 rounded-xl px-3 py-2 text-slate-700 dark:text-slate-200">
+              <UserRound size={20} className="shrink-0" />
+
+              <div className="min-w-0">
+                <p className="text-sm font-semibold">
+                  {user.fullName || user.username}
+                </p>
+                <p className="max-w-40 truncate text-xs text-slate-500 dark:text-slate-400">
+                  {user.email}
+                </p>
+              </div>
+
+              <button
+                type="button"
+                onClick={logout}
+                className="ml-2 inline-flex items-center gap-2 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm font-semibold text-red-600 shadow-sm transition-all duration-200 hover:border-red-300 hover:bg-red-100 hover:text-red-700 active:scale-95 dark:border-red-500/20 dark:bg-red-500/10 dark:text-red-400 dark:hover:border-red-500/40 dark:hover:bg-red-500/20"
+              >
+                <LogOut size={16} />
+                <span>Logout</span>
+              </button>
+            </div>
+          ) : (
+            <Link
+              to="/"
+              aria-label="Login"
+              title="Login"
+              className="flex items-center gap-2 rounded-lg p-2.5 text-slate-600 transition-colors hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+            >
+              <UserRound size={20} />
+              <span>Login</span>
+            </Link>
+          )}
         </nav>
 
         {/* Mobile Menu Button */}
@@ -137,13 +166,51 @@ function Navbar() {
               Notifications
             </button>
 
-            <button
-              type="button"
-              className="flex items-center gap-2 rounded-lg px-3 py-2 text-left text-sm font-medium text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
-            >
-              <UserRound size={18} />
-              Profile
-            </button>
+            {user ? (
+              <div className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 transition-colors hover:bg-slate-100 dark:hover:bg-slate-800">
+                {user.avatar ? (
+                  <img
+                    src={user.avatar}
+                    alt={user.fullName || user.username}
+                    className="h-10 w-10 shrink-0 rounded-full border border-slate-200 object-cover dark:border-slate-700"
+                  />
+                ) : (
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-blue-100 font-bold text-blue-600 dark:bg-blue-500/10 dark:text-blue-400">
+                    {(user.fullName || user.username || "U")
+                      .charAt(0)
+                      .toUpperCase()}
+                  </div>
+                )}
+
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-sm font-semibold text-slate-800 dark:text-white">
+                    {user.fullName || user.username}
+                  </p>
+
+                  <p className="truncate text-xs text-slate-500 dark:text-slate-400">
+                    {user.email}
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={logout}
+                  className="shrink-0 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-red-600 transition-colors hover:bg-red-100 dark:border-red-500/20 dark:bg-red-500/10 dark:text-red-400 dark:hover:bg-red-500/20"
+                >
+                  Logout
+                </button>
+              </div>
+            ) : (
+              <Link
+                to="/login"
+                aria-label="Login"
+                title="Login"
+                className="flex w-full items-center gap-3 rounded-xl px-4 py-3 text-sm font-medium text-slate-600 transition-colors hover:bg-slate-100 hover:text-blue-600 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-blue-400"
+              >
+                <UserRound size={20} className="shrink-0" />
+                <span>Profile</span>
+              </Link>
+            )}
           </nav>
         </div>
       )}
