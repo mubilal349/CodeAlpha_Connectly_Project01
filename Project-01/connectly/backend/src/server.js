@@ -70,7 +70,6 @@ const startServer = async () => {
 
     app.listen(PORT, "127.0.0.1", () => {
       console.log(`Server running at http://127.0.0.1:${PORT}`);
-      console.log(`Health check: http://127.0.0.1:${PORT}/api/health`);
     });
   } catch (error) {
     console.error("Server startup failed:", error.message);
