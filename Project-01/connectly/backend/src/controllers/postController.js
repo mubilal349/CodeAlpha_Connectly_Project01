@@ -1,6 +1,7 @@
 import mongoose from "mongoose";
 import Post from "../models/Post.js";
 import Notification from "../models/Notification.js";
+import uploadToCloudinary from "../services/cloudinaryService.js";
 
 const validatePostInput = ({ content, image }) => {
   if (content !== undefined && typeof content !== "string") {
@@ -34,11 +35,16 @@ const validatePostInput = ({ content, image }) => {
 };
 
 // Create a new post
+
 export const createPost = async (req, res) => {
   try {
     const { content, image } = req.body;
 
-    const validationError = validatePostInput({ content, image });
+    // Validate text and any existing image URL.
+    const validationError = validatePostInput({
+      content,
+      image: req.file ? "" : image,
+    });
 
     if (validationError) {
       return res.status(400).json({
@@ -47,19 +53,34 @@ export const createPost = async (req, res) => {
       });
     }
 
-    if (!content?.trim() && !image?.trim()) {
+    // Require text or an uploaded image.
+    if (!content?.trim() && !req.file && !image?.trim()) {
       return res.status(400).json({
         success: false,
         message: "A post must contain text or an image.",
       });
     }
 
+    let imageUrl = image?.trim() || "";
+
+    // Upload image to Cloudinary when a file is provided.
+    if (req.file) {
+      const uploadedImage = await uploadToCloudinary(
+        req.file.buffer,
+        "connectly/posts",
+      );
+
+      imageUrl = uploadedImage.url;
+    }
+
+    // Create post in MongoDB.
     const post = await Post.create({
       content: content?.trim() || "",
-      image: image?.trim() || "",
+      image: imageUrl,
       author: req.user._id,
     });
 
+    // Populate author information.
     const populatedPost = await Post.findById(post._id).populate(
       "author",
       "username fullName avatar",
@@ -72,6 +93,9 @@ export const createPost = async (req, res) => {
     });
   } catch (error) {
     console.error("Create Post Error:", error.message);
+    console.error("Create Post Error:", error);
+    console.error("Cloudinary HTTP Code:", error.http_code);
+    console.error("Cloudinary Details:", error.error);
 
     if (error.name === "ValidationError") {
       return res.status(400).json({
