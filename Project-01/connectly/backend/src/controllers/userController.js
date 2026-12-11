@@ -1,3 +1,6 @@
+import uploadToCloudinary from "../services/cloudinaryService.js";
+import cloudinary from "../config/cloudinary.js";
+
 export const getCurrentUser = async (req, res) => {
   try {
     return res.status(200).json({
@@ -170,6 +173,58 @@ export const updateUserProfile = async (req, res) => {
     return res.status(500).json({
       success: false,
       message: "Server error while updating profile.",
+    });
+  }
+};
+
+// Upload or replace profile avatar
+export const uploadAvatar = async (req, res) => {
+  try {
+    if (!req.file) {
+      return res.status(400).json({
+        success: false,
+        message: "Please select an image to upload.",
+      });
+    }
+
+    const user = await User.findById(req.user._id);
+
+    if (!user) {
+      return res.status(404).json({
+        success: false,
+        message: "User not found.",
+      });
+    }
+
+    // Upload new avatar to Cloudinary
+    const uploadedImage = await uploadToCloudinary(req.file.buffer);
+
+    // Delete old avatar from Cloudinary, if available
+    if (user.avatarPublicId) {
+      try {
+        await cloudinary.uploader.destroy(user.avatarPublicId);
+      } catch (deleteError) {
+        console.error("Old Avatar Deletion Error:", deleteError.message);
+      }
+    }
+
+    user.avatar = uploadedImage.url;
+    user.avatarPublicId = uploadedImage.publicId;
+
+    await user.save();
+
+    return res.status(200).json({
+      success: true,
+      message: "Profile avatar uploaded successfully!",
+      avatar: user.avatar,
+      user,
+    });
+  } catch (error) {
+    console.error("Avatar Upload Error:", error.message);
+
+    return res.status(500).json({
+      success: false,
+      message: "Server error while uploading avatar.",
     });
   }
 };

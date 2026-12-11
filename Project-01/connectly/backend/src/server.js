@@ -1,5 +1,6 @@
+import "dotenv/config";
+
 import express from "express";
-import dotenv from "dotenv";
 import cors from "cors";
 import connectDB from "./config/db.js";
 
@@ -7,10 +8,9 @@ import authRoutes from "./routes/authRoutes.js";
 import userRoutes from "./routes/userRoutes.js";
 import postRoutes from "./routes/postRoutes.js";
 import commentRoutes from "./routes/commentRoutes.js";
+import feedRoutes from "./routes/feedRoutes.js";
 
 import protect from "./middleware/authMiddleware.js";
-
-dotenv.config();
 
 const app = express();
 
@@ -25,17 +25,12 @@ app.use(
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
-// Request logger (development)
-
+// Routes
 app.use("/api/users", userRoutes);
 app.use("/api/posts", postRoutes);
 app.use("/api/comments", commentRoutes);
-
 app.use("/api/auth", authRoutes);
-app.use((req, res, next) => {
-  console.log(`${req.method} ${req.url}`);
-  next();
-});
+app.use("/api/feed", feedRoutes);
 
 app.get("/api/auth/me", protect, (req, res) => {
   res.status(200).json({
@@ -53,7 +48,7 @@ app.get("/", (req, res) => {
   });
 });
 
-// API health check
+// Health check
 app.get("/api/health", (req, res) => {
   res.status(200).json({
     success: true,
@@ -61,7 +56,7 @@ app.get("/api/health", (req, res) => {
   });
 });
 
-// Start server after database connection
+// Start server
 const startServer = async () => {
   try {
     await connectDB();

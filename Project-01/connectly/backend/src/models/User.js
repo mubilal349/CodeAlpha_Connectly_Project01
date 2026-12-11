@@ -44,6 +44,11 @@ const userSchema = new mongoose.Schema(
       default: "",
     },
 
+    avatarPublicId: {
+      type: String,
+      default: "",
+    },
+
     bio: {
       type: String,
       maxlength: 160,
