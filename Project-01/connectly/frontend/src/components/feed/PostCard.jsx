@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   Heart,
   MessageCircle,
@@ -6,12 +6,14 @@ import {
   MoreHorizontal,
   UserRound,
   Bookmark,
+  Trash2,
 } from "lucide-react";
 
 import { useAuth } from "../../context/AuthContext";
-import { likePost, unlikePost } from "../../services/postService";
+import { likePost, unlikePost, deletePost } from "../../services/postService";
+import CommentsSection from "./CommentsSection";
 
-function PostCard({ post }) {
+function PostCard({ post, onPostDeleted }) {
   const { user } = useAuth();
 
   const [isLiked, setIsLiked] = useState(false);
@@ -20,12 +22,22 @@ function PostCard({ post }) {
   const [likeError, setLikeError] = useState("");
   const [isSaved, setIsSaved] = useState(false);
 
+  const [isCommentsOpen, setIsCommentsOpen] = useState(true);
+  const [commentsCount, setCommentsCount] = useState(
+    post.comments?.length || post.commentsCount || 0,
+  );
+
+  const [showMenu, setShowMenu] = useState(false);
+  const [isDeleting, setIsDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState("");
+
   const authorName = post.author?.fullName || "Connectly User";
   const username = post.author?.username || "connectly_user";
   const avatar = post.author?.avatar;
   const postImage = post.image;
 
-  // Check whether the logged-in user has liked this post.
+  const isOwnPost = String(post.author?._id) === String(user?._id);
+
   useEffect(() => {
     const likes = post.likes || [];
 
@@ -38,7 +50,6 @@ function PostCard({ post }) {
     setLikesCount(likes.length);
   }, [post._id, post.likes, user?._id]);
 
-  // Like or unlike a post using the backend API.
   const handleLike = async () => {
     if (isLiking) return;
 
@@ -60,6 +71,36 @@ function PostCard({ post }) {
       setLikeError(error.message || "Unable to update like. Please try again.");
     } finally {
       setIsLiking(false);
+    }
+  };
+
+  const handleCommentsCountChange = useCallback((count) => {
+    setCommentsCount(count);
+  }, []);
+
+  const handleDeletePost = async () => {
+    if (!isOwnPost || isDeleting) return;
+
+    const confirmed = window.confirm(
+      "Are you sure you want to delete this post? This action cannot be undone.",
+    );
+
+    if (!confirmed) return;
+
+    setIsDeleting(true);
+    setDeleteError("");
+    setShowMenu(false);
+
+    try {
+      await deletePost(post._id);
+      onPostDeleted?.(post._id);
+    } catch (error) {
+      console.error("Unable to delete post:", error);
+      setDeleteError(
+        error.message || "Unable to delete post. Please try again.",
+      );
+    } finally {
+      setIsDeleting(false);
     }
   };
 
@@ -120,13 +161,32 @@ function PostCard({ post }) {
           </div>
         </div>
 
-        <button
-          type="button"
-          aria-label="More post options"
-          className="rounded-full p-2 text-slate-500 transition hover:bg-slate-100 dark:hover:bg-slate-800"
-        >
-          <MoreHorizontal size={21} />
-        </button>
+        {/* Post Options */}
+        <div className="relative">
+          <button
+            type="button"
+            aria-label="More post options"
+            aria-expanded={showMenu}
+            onClick={() => setShowMenu((current) => !current)}
+            className="rounded-full p-2 text-slate-500 transition hover:bg-slate-100 dark:hover:bg-slate-800"
+          >
+            <MoreHorizontal size={21} />
+          </button>
+
+          {showMenu && isOwnPost && (
+            <div className="absolute right-0 top-full z-20 mt-2 w-44 rounded-xl border border-slate-200 bg-white p-1 shadow-lg dark:border-slate-700 dark:bg-slate-800">
+              <button
+                type="button"
+                onClick={handleDeletePost}
+                disabled={isDeleting}
+                className="flex w-full items-center gap-2 rounded-lg px-3 py-2.5 text-sm font-medium text-red-600 transition hover:bg-red-50 disabled:opacity-50 dark:text-red-400 dark:hover:bg-red-500/10"
+              >
+                <Trash2 size={17} />
+                Delete Post
+              </button>
+            </div>
+          )}
+        </div>
       </div>
 
       {/* Post Content */}
@@ -152,8 +212,7 @@ function PostCard({ post }) {
       {/* Engagement Counts */}
       <div className="flex items-center justify-between px-4 py-3 text-xs text-slate-500 dark:text-slate-400 sm:px-5">
         <span>{likesCount} likes</span>
-
-        <span>{post.comments?.length || post.commentsCount || 0} comments</span>
+        <span>{commentsCount} comments</span>
       </div>
 
       {/* Post Actions */}
@@ -172,7 +231,13 @@ function PostCard({ post }) {
 
         <button
           type="button"
-          className="flex flex-1 items-center justify-center gap-2 rounded-lg py-3 text-sm font-medium text-slate-600 transition hover:bg-slate-50 dark:text-slate-300 dark:hover:bg-slate-800"
+          onClick={() => setIsCommentsOpen((current) => !current)}
+          aria-expanded={isCommentsOpen}
+          className={`flex flex-1 items-center justify-center gap-2 rounded-lg py-3 text-sm font-medium transition hover:bg-slate-50 dark:hover:bg-slate-800 ${
+            isCommentsOpen
+              ? "text-blue-600 dark:text-blue-400"
+              : "text-slate-600 dark:text-slate-300"
+          }`}
         >
           <MessageCircle size={19} />
           Comment
@@ -199,10 +264,25 @@ function PostCard({ post }) {
         </button>
       </div>
 
-      {/* Like Error */}
+      {/* Errors */}
       {likeError && (
         <p className="px-5 pb-3 text-xs text-red-500">{likeError}</p>
       )}
+
+      {deleteError && (
+        <p className="px-5 pb-3 text-xs text-red-500">{deleteError}</p>
+      )}
+
+      {isDeleting && (
+        <p className="px-5 pb-3 text-xs text-slate-500">Deleting post...</p>
+      )}
+
+      {/* Comments Section */}
+      <CommentsSection
+        postId={post._id}
+        isOpen={isCommentsOpen}
+        onCommentsCountChange={handleCommentsCountChange}
+      />
     </article>
   );
 }
