@@ -26,10 +26,27 @@ export const getPostById = async (postId) => {
 };
 
 // Create a post
-export const createPost = async (postData) => {
-  const response = await axios.post(API_URL, postData, getAuthConfig());
 
-  return response.data;
+export const createPost = async (postData) => {
+  try {
+    const formData = new FormData();
+
+    formData.append("content", postData.content || "");
+
+    if (postData.image instanceof File) {
+      formData.append("image", postData.image);
+    }
+
+    const response = await axios.post(API_URL, formData, getAuthConfig());
+
+    return response.data;
+  } catch (error) {
+    throw new Error(
+      error.response?.data?.message ||
+        error.message ||
+        "Unable to create post. Please try again.",
+    );
+  }
 };
 
 // Update a post

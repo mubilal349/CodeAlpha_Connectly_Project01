@@ -57,23 +57,14 @@ function CreatePost({ onPostCreated }) {
       return;
     }
 
-    // Image uploads will be connected through Cloudinary next.
-    if (image) {
-      setError(
-        "Image publishing is not connected yet. Please remove the image and publish your text post for now.",
-      );
-      return;
-    }
-
     try {
       setLoading(true);
       setError("");
 
       const response = await createPost({
         content: content.trim(),
-        image: "",
+        image,
       });
-
       if (!response.success) {
         throw new Error(response.message || "Unable to publish post.");
       }
