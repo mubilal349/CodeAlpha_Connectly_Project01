@@ -1,10 +1,15 @@
 import { useRef, useState } from "react";
-import { ImagePlus, Send, X, UserRound } from "lucide-react";
+import { ImagePlus, Send, X, UserRound, LoaderCircle } from "lucide-react";
 
-function CreatePost() {
+import { createPost } from "../../services/postService";
+
+function CreatePost({ onPostCreated }) {
   const [content, setContent] = useState("");
   const [image, setImage] = useState(null);
   const [imagePreview, setImagePreview] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+
   const fileInputRef = useRef(null);
 
   const handleImageChange = (event) => {
@@ -13,13 +18,19 @@ function CreatePost() {
     if (!file) return;
 
     if (!file.type.startsWith("image/")) {
-      alert("Please select a valid image.");
+      setError("Please select a valid image.");
       return;
     }
 
     if (file.size > 5 * 1024 * 1024) {
-      alert("Image size must be less than 5MB.");
+      setError("Image size must be less than 5MB.");
       return;
+    }
+
+    setError("");
+
+    if (imagePreview) {
+      URL.revokeObjectURL(imagePreview);
     }
 
     setImage(file);
@@ -39,19 +50,51 @@ function CreatePost() {
     }
   };
 
-  const handleSubmit = (event) => {
+  const handleSubmit = async (event) => {
     event.preventDefault();
 
     if (!content.trim() && !image) {
       return;
     }
 
-    // Backend integration will be added later.
-    console.log("Post content:", content);
-    console.log("Post image:", image);
+    // Image uploads will be connected through Cloudinary next.
+    if (image) {
+      setError(
+        "Image publishing is not connected yet. Please remove the image and publish your text post for now.",
+      );
+      return;
+    }
 
-    setContent("");
-    removeImage();
+    try {
+      setLoading(true);
+      setError("");
+
+      const response = await createPost({
+        content: content.trim(),
+        image: "",
+      });
+
+      if (!response.success) {
+        throw new Error(response.message || "Unable to publish post.");
+      }
+
+      setContent("");
+      removeImage();
+
+      if (onPostCreated) {
+        await onPostCreated();
+      }
+    } catch (err) {
+      console.error("Create Post Error:", err);
+
+      setError(
+        err.response?.data?.message ||
+          err.message ||
+          "Something went wrong while publishing your post.",
+      );
+    } finally {
+      setLoading(false);
+    }
   };
 
   return (
@@ -69,7 +112,8 @@ function CreatePost() {
               placeholder="What's happening in your world?"
               maxLength={2000}
               rows={3}
-              className="w-full resize-none rounded-xl bg-slate-50 p-3 text-sm text-slate-800 outline-none transition-colors placeholder:text-slate-400 focus:ring-2 focus:ring-blue-500/30 dark:bg-slate-800 dark:text-white"
+              disabled={loading}
+              className="w-full resize-none rounded-xl bg-slate-50 p-3 text-sm text-slate-800 outline-none transition-colors placeholder:text-slate-400 focus:ring-2 focus:ring-blue-500/30 disabled:opacity-60 dark:bg-slate-800 dark:text-white"
             />
 
             <div className="mt-2 text-right text-xs text-slate-400">
@@ -97,6 +141,12 @@ function CreatePost() {
           </div>
         )}
 
+        {error && (
+          <p className="mt-3 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-600 dark:bg-red-950/30 dark:text-red-400">
+            {error}
+          </p>
+        )}
+
         <div className="mt-4 flex items-center justify-between border-t border-slate-100 pt-4 dark:border-slate-800">
           <div>
             <input
@@ -104,13 +154,15 @@ function CreatePost() {
               type="file"
               accept="image/*"
               onChange={handleImageChange}
+              disabled={loading}
               className="hidden"
             />
 
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
-              className="flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium text-slate-600 transition hover:bg-slate-100 hover:text-blue-600 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-blue-400"
+              disabled={loading}
+              className="flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium text-slate-600 transition hover:bg-slate-100 hover:text-blue-600 disabled:opacity-50 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-blue-400"
             >
               <ImagePlus size={19} />
               <span>Photo</span>
@@ -119,11 +171,20 @@ function CreatePost() {
 
           <button
             type="submit"
-            disabled={!content.trim() && !image}
+            disabled={loading || (!content.trim() && !image)}
             className="flex items-center gap-2 rounded-xl bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
           >
-            <Send size={16} />
-            Publish
+            {loading ? (
+              <>
+                <LoaderCircle size={17} className="animate-spin" />
+                Publishing...
+              </>
+            ) : (
+              <>
+                <Send size={16} />
+                Publish
+              </>
+            )}
           </button>
         </div>
       </form>

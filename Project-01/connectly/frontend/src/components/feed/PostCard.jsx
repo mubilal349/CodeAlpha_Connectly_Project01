@@ -10,7 +10,7 @@ import {
 
 function PostCard({ post }) {
   const [isLiked, setIsLiked] = useState(false);
-  const [likesCount, setLikesCount] = useState(post.likesCount || 0);
+  const [likesCount, setLikesCount] = useState(post.likes?.length || 0);
   const [isSaved, setIsSaved] = useState(false);
 
   const authorName = post.author?.fullName || "Connectly User";
@@ -115,7 +115,7 @@ function PostCard({ post }) {
       <div className="flex items-center justify-between px-4 py-3 text-xs text-slate-500 dark:text-slate-400 sm:px-5">
         <span>{likesCount} likes</span>
 
-        <span>{post.commentsCount || 0} comments</span>
+        <span>{post.comments?.length || post.commentsCount || 0} comments</span>
       </div>
 
       {/* Post Actions */}
