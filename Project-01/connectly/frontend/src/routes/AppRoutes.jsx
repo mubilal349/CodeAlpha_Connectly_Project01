@@ -1,19 +1,13 @@
 import { Routes, Route } from "react-router-dom";
-import MainLayout from "../layouts/MainLayout";
 
-function HomePage() {
-  return (
-    <div className="min-h-screen flex items-center justify-center">
-      <h1 className="text-5xl font-bold text-blue-500">A CONNECTLY</h1>
-    </div>
-  );
-}
+import MainLayout from "../layouts/MainLayout";
+import FeedPage from "../pages/FeedPage";
 
 function AppRoutes() {
   return (
     <Routes>
       <Route element={<MainLayout />}>
-        <Route path="/" element={<HomePage />} />
+        <Route path="/" element={<FeedPage />} />
       </Route>
     </Routes>
   );
