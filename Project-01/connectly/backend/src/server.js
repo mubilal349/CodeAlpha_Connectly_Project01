@@ -9,6 +9,7 @@ import userRoutes from "./routes/userRoutes.js";
 import postRoutes from "./routes/postRoutes.js";
 import commentRoutes from "./routes/commentRoutes.js";
 import feedRoutes from "./routes/feedRoutes.js";
+import followRoutes from "./routes/followRoutes.js";
 
 import protect from "./middleware/authMiddleware.js";
 
@@ -26,7 +27,9 @@ app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
 // Routes
+// Routes
 app.use("/api/users", userRoutes);
+app.use("/api/users", followRoutes);
 app.use("/api/posts", postRoutes);
 app.use("/api/comments", commentRoutes);
 app.use("/api/auth", authRoutes);

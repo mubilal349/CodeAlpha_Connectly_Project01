@@ -54,6 +54,22 @@ const userSchema = new mongoose.Schema(
       maxlength: 160,
       default: "",
     },
+
+    // Users who follow this account
+    followers: [
+      {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: "User",
+      },
+    ],
+
+    // Accounts this user follows
+    following: [
+      {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: "User",
+      },
+    ],
   },
   {
     timestamps: true,
