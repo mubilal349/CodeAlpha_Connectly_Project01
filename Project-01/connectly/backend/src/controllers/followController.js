@@ -52,12 +52,16 @@ export const followUser = async (req, res) => {
       }),
     ]);
 
-    // Create follow notification
-    await Notification.create({
-      recipient: targetUser._id,
-      sender: currentUserId,
-      type: "follow",
-    });
+    // Create follow notification without affecting the follow operation
+    try {
+      await Notification.create({
+        recipient: targetUser._id,
+        sender: currentUserId,
+        type: "follow",
+      });
+    } catch (notificationError) {
+      console.error("Follow Notification Error:", notificationError.message);
+    }
 
     return res.status(200).json({
       success: true,

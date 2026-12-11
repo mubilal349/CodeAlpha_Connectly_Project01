@@ -188,6 +188,20 @@ export const updateComment = async (req, res) => {
   } catch (error) {
     console.error("Update Comment Error:", error.message);
 
+    if (error.name === "ValidationError") {
+      return res.status(400).json({
+        success: false,
+        message: error.message,
+      });
+    }
+
+    if (error.name === "CastError") {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid comment data.",
+      });
+    }
+
     return res.status(500).json({
       success: false,
       message: "Server error while updating comment.",

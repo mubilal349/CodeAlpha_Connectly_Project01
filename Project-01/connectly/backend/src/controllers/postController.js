@@ -2,12 +2,52 @@ import mongoose from "mongoose";
 import Post from "../models/Post.js";
 import Notification from "../models/Notification.js";
 
+const validatePostInput = ({ content, image }) => {
+  if (content !== undefined && typeof content !== "string") {
+    return "Post content must be text.";
+  }
+
+  if (image !== undefined && typeof image !== "string") {
+    return "Post image must be a valid URL string.";
+  }
+
+  const cleanContent = content?.trim() || "";
+  const cleanImage = image?.trim() || "";
+
+  if (cleanContent.length > 2000) {
+    return "Post content cannot exceed 2000 characters.";
+  }
+
+  if (cleanImage) {
+    try {
+      const url = new URL(cleanImage);
+
+      if (!["http:", "https:"].includes(url.protocol)) {
+        return "Please provide a valid image URL.";
+      }
+    } catch {
+      return "Please provide a valid image URL.";
+    }
+  }
+
+  return null;
+};
+
 // Create a new post
 export const createPost = async (req, res) => {
   try {
     const { content, image } = req.body;
 
-    if ((!content || !content.trim()) && (!image || !image.trim())) {
+    const validationError = validatePostInput({ content, image });
+
+    if (validationError) {
+      return res.status(400).json({
+        success: false,
+        message: validationError,
+      });
+    }
+
+    if (!content?.trim() && !image?.trim()) {
       return res.status(400).json({
         success: false,
         message: "A post must contain text or an image.",
@@ -53,7 +93,7 @@ export const getAllPosts = async (req, res) => {
     const posts = await Post.find()
       .populate("author", "username fullName avatar")
       .populate("likes", "username fullName avatar")
-      .sort({ createdAt: -1 });
+      .sort({ createdAt: -1, _id: -1 });
 
     return res.status(200).json({
       success: true,
@@ -127,6 +167,15 @@ export const updatePost = async (req, res) => {
       });
     }
 
+    const validationError = validatePostInput({ content, image });
+
+    if (validationError) {
+      return res.status(400).json({
+        success: false,
+        message: validationError,
+      });
+    }
+
     const post = await Post.findById(id);
 
     if (!post) {
@@ -144,11 +193,11 @@ export const updatePost = async (req, res) => {
     }
 
     if (content !== undefined) {
-      post.content = typeof content === "string" ? content.trim() : "";
+      post.content = content.trim();
     }
 
     if (image !== undefined) {
-      post.image = typeof image === "string" ? image.trim() : "";
+      post.image = image.trim();
     }
 
     await post.save();
@@ -236,7 +285,6 @@ export const likePost = async (req, res) => {
       });
     }
 
-    // Only add the like if this user has not already liked the post.
     const post = await Post.findOneAndUpdate(
       {
         _id: id,
@@ -245,9 +293,7 @@ export const likePost = async (req, res) => {
       {
         $addToSet: { likes: userId },
       },
-      {
-        new: true,
-      },
+      { new: true },
     );
 
     if (!post) {
@@ -269,7 +315,6 @@ export const likePost = async (req, res) => {
       });
     }
 
-    // Notify the post owner only when another user likes their post.
     if (post.author.toString() !== userId.toString()) {
       try {
         await Notification.create({
@@ -279,7 +324,6 @@ export const likePost = async (req, res) => {
           post: post._id,
         });
       } catch (notificationError) {
-        // A notification failure should not undo a successful like.
         console.error("Like Notification Error:", notificationError.message);
       }
     }

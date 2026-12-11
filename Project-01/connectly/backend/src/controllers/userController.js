@@ -1,12 +1,27 @@
+import mongoose from "mongoose";
+import User from "../models/User.js";
+import Post from "../models/Post.js";
 import uploadToCloudinary from "../services/cloudinaryService.js";
 import cloudinary from "../config/cloudinary.js";
 
 export const getCurrentUser = async (req, res) => {
   try {
+    const user = {
+      _id: req.user._id,
+      username: req.user.username,
+      fullName: req.user.fullName,
+      email: req.user.email,
+      avatar: req.user.avatar,
+      bio: req.user.bio,
+      followers: req.user.followers,
+      following: req.user.following,
+      createdAt: req.user.createdAt,
+    };
+
     return res.status(200).json({
       success: true,
       message: "User profile retrieved successfully!",
-      user: req.user,
+      user,
     });
   } catch (error) {
     console.error("Get Current User Error:", error.message);
@@ -18,10 +33,8 @@ export const getCurrentUser = async (req, res) => {
   }
 };
 
-import mongoose from "mongoose";
-import User from "../models/User.js";
-
 // Get user profile by ID
+
 export const getUserProfile = async (req, res) => {
   try {
     const { userId } = req.params;
@@ -34,7 +47,7 @@ export const getUserProfile = async (req, res) => {
     }
 
     const user = await User.findById(userId).select(
-      "username fullName avatar bio createdAt",
+      "username fullName avatar bio createdAt followers following",
     );
 
     if (!user) {
@@ -44,9 +57,28 @@ export const getUserProfile = async (req, res) => {
       });
     }
 
+    const posts = await Post.find({ author: userId })
+      .populate("author", "username fullName avatar")
+      .populate("likes", "username fullName avatar")
+      .sort({ createdAt: -1, _id: -1 });
+
+    const profile = {
+      _id: user._id,
+      username: user.username,
+      fullName: user.fullName,
+      avatar: user.avatar,
+      bio: user.bio,
+      createdAt: user.createdAt,
+      followersCount: user.followers.length,
+      followingCount: user.following.length,
+      postsCount: posts.length,
+      posts,
+    };
+
     return res.status(200).json({
       success: true,
-      user,
+      message: "User profile retrieved successfully!",
+      user: profile,
     });
   } catch (error) {
     console.error("Get User Profile Error:", error.message);
@@ -61,7 +93,7 @@ export const getUserProfile = async (req, res) => {
 // Update logged-in user's profile
 export const updateUserProfile = async (req, res) => {
   try {
-    const { fullName, username, bio, avatar } = req.body;
+    const { fullName, username, bio } = req.body;
 
     const updates = {};
 
@@ -125,17 +157,6 @@ export const updateUserProfile = async (req, res) => {
       }
 
       updates.bio = bio.trim();
-    }
-
-    if (avatar !== undefined) {
-      if (typeof avatar !== "string") {
-        return res.status(400).json({
-          success: false,
-          message: "Avatar must be a valid URL string.",
-        });
-      }
-
-      updates.avatar = avatar.trim();
     }
 
     if (Object.keys(updates).length === 0) {
@@ -225,6 +246,78 @@ export const uploadAvatar = async (req, res) => {
     return res.status(500).json({
       success: false,
       message: "Server error while uploading avatar.",
+    });
+  }
+};
+
+// Search and discover users
+export const searchUsers = async (req, res) => {
+  try {
+    const rawQuery = req.query.q;
+
+    if (typeof rawQuery !== "string") {
+      return res.status(400).json({
+        success: false,
+        message: "Search query must be a valid string.",
+      });
+    }
+
+    const query = rawQuery.trim();
+
+    if (query.length < 2 || query.length > 50) {
+      return res.status(400).json({
+        success: false,
+        message: "Search query must be between 2 and 50 characters.",
+      });
+    }
+
+    const escapedQuery = query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const page = Math.max(1, Number.parseInt(req.query.page, 10) || 1);
+
+    const limit = Math.min(
+      50,
+      Math.max(1, Number.parseInt(req.query.limit, 10) || 10),
+    );
+
+    const skip = (page - 1) * limit;
+
+    const searchFilter = {
+      _id: { $ne: req.user._id },
+      $or: [
+        { username: { $regex: escapedQuery, $options: "i" } },
+        { fullName: { $regex: escapedQuery, $options: "i" } },
+      ],
+    };
+
+    const [users, totalUsers] = await Promise.all([
+      User.find(searchFilter)
+        .select("username fullName avatar bio")
+        .sort({ username: 1 })
+        .skip(skip)
+        .limit(limit),
+
+      User.countDocuments(searchFilter),
+    ]);
+
+    return res.status(200).json({
+      success: true,
+      message: "Users found successfully!",
+      pagination: {
+        currentPage: page,
+        totalPages: Math.ceil(totalUsers / limit),
+        totalUsers,
+        limit,
+        hasNextPage: skip + users.length < totalUsers,
+        hasPreviousPage: page > 1,
+      },
+      users,
+    });
+  } catch (error) {
+    console.error("Search Users Error:", error.message);
+
+    return res.status(500).json({
+      success: false,
+      message: "Server error while searching users.",
     });
   }
 };
