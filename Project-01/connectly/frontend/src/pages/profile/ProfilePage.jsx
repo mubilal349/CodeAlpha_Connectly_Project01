@@ -8,6 +8,8 @@ import {
   X,
   LoaderCircle,
   AlertCircle,
+  UserPlus,
+  UserCheck,
 } from "lucide-react";
 
 import { useAuth } from "../../context/AuthContext";
@@ -52,14 +54,14 @@ function ProfilePage() {
 
   const [successMessage, setSuccessMessage] = useState("");
 
-  // Followers and following list
   const [listType, setListType] = useState(null);
   const [people, setPeople] = useState([]);
   const [isListLoading, setIsListLoading] = useState(false);
+  const [listError, setListError] = useState("");
+  const [loadingPersonId, setLoadingPersonId] = useState(null);
 
   const isOwnProfile = !userId || String(userId) === String(currentUser?._id);
 
-  // Fetch profile information and posts
   const fetchProfile = useCallback(async () => {
     const targetId = userId || currentUser?._id;
 
@@ -81,8 +83,6 @@ function ProfilePage() {
 
       const profileData = response.user;
 
-      // The public profile endpoint does not return email.
-      // Preserve it from the authenticated user on their own profile.
       setProfile({
         ...profileData,
         email: isOwnProfile
@@ -104,7 +104,6 @@ function ProfilePage() {
     fetchProfile();
   }, [fetchProfile]);
 
-  // Determine whether the current user follows this profile
   useEffect(() => {
     if (!profile || isOwnProfile) {
       setIsFollowing(false);
@@ -113,14 +112,13 @@ function ProfilePage() {
 
     const followingList = currentUser?.following || [];
 
-    const follows = followingList.some(
-      (item) => String(item?._id || item) === String(profile._id),
+    setIsFollowing(
+      followingList.some(
+        (item) => String(item?._id || item) === String(profile._id),
+      ),
     );
-
-    setIsFollowing(follows);
   }, [profile, currentUser?.following, isOwnProfile]);
 
-  // Update profile information
   const handleSaveProfile = async (formData) => {
     try {
       setIsSaving(true);
@@ -138,7 +136,6 @@ function ProfilePage() {
       }));
 
       await refreshUser();
-
       setIsEditModalOpen(false);
       setSuccessMessage("Your profile was updated successfully.");
 
@@ -154,7 +151,6 @@ function ProfilePage() {
     }
   };
 
-  // Upload or replace profile avatar
   const handleAvatarChange = async (file) => {
     try {
       setIsAvatarUploading(true);
@@ -182,7 +178,6 @@ function ProfilePage() {
     }
   };
 
-  // Follow or unfollow another user
   const handleFollowToggle = async () => {
     if (!profile?._id || isFollowingLoading) return;
 
@@ -218,11 +213,13 @@ function ProfilePage() {
     }
   };
 
-  // Fetch followers or following
   const handleOpenUserList = async (type) => {
+    if (!profile?._id) return;
+
     try {
       setListType(type);
       setPeople([]);
+      setListError("");
       setIsListLoading(true);
 
       const response =
@@ -236,16 +233,75 @@ function ProfilePage() {
           : response.following || [],
       );
     } catch (err) {
-      setError(
+      setListError(
         err.response?.data?.message || err.message || `Unable to load ${type}.`,
       );
-      setListType(null);
     } finally {
       setIsListLoading(false);
     }
   };
 
-  // Remove a deleted post from the profile
+  const handleListFollowToggle = async (person) => {
+    if (!person?._id || loadingPersonId) return;
+
+    const personId = String(person._id);
+
+    const isAlreadyFollowing = (currentUser?.following || []).some(
+      (item) => String(item?._id || item) === personId,
+    );
+
+    try {
+      setLoadingPersonId(personId);
+      setListError("");
+
+      if (isAlreadyFollowing) {
+        await unfollowUser(personId);
+      } else {
+        await followUser(personId);
+      }
+
+      await refreshUser();
+
+      // Update the relationship locally without reloading the list.
+      setPeople((previous) =>
+        previous.map((item) =>
+          String(item._id) === personId
+            ? {
+                ...item,
+                _connectlyFollowed: !isAlreadyFollowing,
+              }
+            : item,
+        ),
+      );
+
+      // Update the profile statistics immediately.
+      if (isOwnProfile) {
+        setProfile((previous) => {
+          if (!previous) return previous;
+
+          const field =
+            listType === "followers" ? "followingCount" : "followersCount";
+
+          return {
+            ...previous,
+            [field]: Math.max(
+              0,
+              (previous[field] || 0) + (isAlreadyFollowing ? -1 : 1),
+            ),
+          };
+        });
+      }
+    } catch (err) {
+      setListError(
+        err.response?.data?.message ||
+          err.message ||
+          "Unable to update follow status.",
+      );
+    } finally {
+      setLoadingPersonId(null);
+    }
+  };
+
   const handlePostDeleted = (deletedPostId) => {
     setProfile((previous) => {
       if (!previous) return previous;
@@ -265,12 +321,10 @@ function ProfilePage() {
     navigate(`/profile/${personId}`);
   };
 
-  // Loading state
   if (isLoading) {
     return (
       <div className="flex min-h-[60vh] flex-col items-center justify-center">
         <LoaderCircle size={38} className="animate-spin text-blue-600" />
-
         <p className="mt-4 text-sm font-medium text-slate-500 dark:text-slate-400">
           Loading profile...
         </p>
@@ -278,20 +332,16 @@ function ProfilePage() {
     );
   }
 
-  // Error state
   if (!profile) {
     return (
       <div className="flex min-h-[50vh] flex-col items-center justify-center rounded-2xl border border-slate-200 bg-white p-8 text-center dark:border-slate-800 dark:bg-slate-900">
         <AlertCircle size={40} className="text-red-500" />
-
         <h2 className="mt-4 text-xl font-bold text-slate-900 dark:text-white">
           Profile unavailable
         </h2>
-
         <p className="mt-2 text-sm text-slate-500 dark:text-slate-400">
           {error || "This profile could not be found."}
         </p>
-
         <button
           type="button"
           onClick={() => navigate("/feed")}
@@ -305,16 +355,13 @@ function ProfilePage() {
 
   return (
     <div className="mx-auto w-full max-w-4xl space-y-6 pb-10">
-      {/* Page Heading */}
       <div>
         <p className="text-sm font-medium text-blue-600 dark:text-blue-400">
           Connectly Community
         </p>
-
         <h1 className="mt-1 text-2xl font-bold text-slate-900 dark:text-white sm:text-3xl">
           {isOwnProfile ? "My Profile" : "User Profile"}
         </h1>
-
         <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
           {isOwnProfile
             ? "Manage your identity and see what you've shared."
@@ -322,11 +369,9 @@ function ProfilePage() {
         </p>
       </div>
 
-      {/* Success Message */}
       {successMessage && (
         <div className="flex items-center justify-between gap-3 rounded-xl border border-green-200 bg-green-50 px-4 py-3 text-sm font-medium text-green-700 dark:border-green-500/20 dark:bg-green-500/10 dark:text-green-400">
           <span>{successMessage}</span>
-
           <button
             type="button"
             onClick={() => setSuccessMessage("")}
@@ -337,11 +382,9 @@ function ProfilePage() {
         </div>
       )}
 
-      {/* Error Message */}
       {error && (
         <div className="flex items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-600 dark:border-red-500/20 dark:bg-red-500/10 dark:text-red-400">
           <span>{error}</span>
-
           <button
             type="button"
             onClick={() => setError("")}
@@ -352,7 +395,6 @@ function ProfilePage() {
         </div>
       )}
 
-      {/* Profile Header */}
       <ProfileHeader
         user={profile}
         isOwnProfile={isOwnProfile}
@@ -364,7 +406,6 @@ function ProfilePage() {
         isAvatarUploading={isAvatarUploading}
       />
 
-      {/* Profile Statistics */}
       <ProfileStats
         postsCount={profile.postsCount || profile.posts?.length || 0}
         followersCount={profile.followersCount || 0}
@@ -373,10 +414,8 @@ function ProfilePage() {
         onFollowingClick={() => handleOpenUserList("following")}
       />
 
-      {/* Profile Tabs */}
       <ProfileTabs activeTab={activeTab} onTabChange={setActiveTab} />
 
-      {/* Posts Tab */}
       {activeTab === "posts" && (
         <ProfilePostList
           posts={profile.posts || []}
@@ -385,14 +424,12 @@ function ProfilePage() {
         />
       )}
 
-      {/* About Tab */}
       {activeTab === "about" && (
         <div className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900 sm:p-6">
           <div>
             <h2 className="text-lg font-bold text-slate-900 dark:text-white">
               About {isOwnProfile ? "Me" : profile.fullName}
             </h2>
-
             <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
               Personal information and account details.
             </p>
@@ -404,10 +441,8 @@ function ProfilePage() {
                 size={19}
                 className="mt-0.5 text-blue-600 dark:text-blue-400"
               />
-
               <div>
                 <p className="text-xs font-medium text-slate-400">Full Name</p>
-
                 <p className="mt-1 text-sm font-semibold text-slate-800 dark:text-slate-200">
                   {profile.fullName || "Not provided"}
                 </p>
@@ -419,10 +454,8 @@ function ProfilePage() {
                 size={19}
                 className="mt-0.5 text-blue-600 dark:text-blue-400"
               />
-
               <div>
                 <p className="text-xs font-medium text-slate-400">Username</p>
-
                 <p className="mt-1 text-sm font-semibold text-slate-800 dark:text-slate-200">
                   @{profile.username}
                 </p>
@@ -435,12 +468,10 @@ function ProfilePage() {
                   size={19}
                   className="mt-0.5 text-blue-600 dark:text-blue-400"
                 />
-
                 <div>
                   <p className="text-xs font-medium text-slate-400">
                     Email Address
                   </p>
-
                   <p className="mt-1 break-all text-sm font-semibold text-slate-800 dark:text-slate-200">
                     {profile.email}
                   </p>
@@ -453,12 +484,10 @@ function ProfilePage() {
                 size={19}
                 className="mt-0.5 text-blue-600 dark:text-blue-400"
               />
-
               <div>
                 <p className="text-xs font-medium text-slate-400">
                   Joined Connectly
                 </p>
-
                 <p className="mt-1 text-sm font-semibold text-slate-800 dark:text-slate-200">
                   {profile.createdAt
                     ? new Date(profile.createdAt).toLocaleDateString(
@@ -476,7 +505,6 @@ function ProfilePage() {
 
             <div>
               <p className="text-xs font-medium text-slate-400">Bio</p>
-
               <p className="mt-2 whitespace-pre-wrap text-sm leading-7 text-slate-600 dark:text-slate-300">
                 {profile.bio || "No bio added yet."}
               </p>
@@ -485,7 +513,6 @@ function ProfilePage() {
         </div>
       )}
 
-      {/* Edit Profile Modal */}
       <EditProfileModal
         isOpen={isEditModalOpen}
         user={profile}
@@ -494,7 +521,6 @@ function ProfilePage() {
         isSaving={isSaving}
       />
 
-      {/* Followers / Following Modal */}
       {listType && (
         <div
           className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm"
@@ -507,12 +533,21 @@ function ProfilePage() {
           <div
             role="dialog"
             aria-modal="true"
+            aria-labelledby="connections-modal-title"
             className="flex max-h-[80vh] w-full max-w-md flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700 dark:bg-slate-900"
           >
             <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4 dark:border-slate-800">
-              <h2 className="text-lg font-bold capitalize text-slate-900 dark:text-white">
-                {listType}
-              </h2>
+              <div>
+                <h2
+                  id="connections-modal-title"
+                  className="text-lg font-bold capitalize text-slate-900 dark:text-white"
+                >
+                  {listType}
+                </h2>
+                <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                  {people.length} {people.length === 1 ? "account" : "accounts"}
+                </p>
+              </div>
 
               <button
                 type="button"
@@ -525,6 +560,12 @@ function ProfilePage() {
             </div>
 
             <div className="overflow-y-auto p-4">
+              {listError && (
+                <p className="mb-3 rounded-xl bg-red-50 px-3 py-2 text-xs text-red-600 dark:bg-red-500/10 dark:text-red-400">
+                  {listError}
+                </p>
+              )}
+
               {isListLoading ? (
                 <div className="flex justify-center py-10">
                   <LoaderCircle
@@ -534,38 +575,89 @@ function ProfilePage() {
                 </div>
               ) : people.length > 0 ? (
                 <div className="space-y-2">
-                  {people.map((person) => (
-                    <button
-                      key={person._id}
-                      type="button"
-                      onClick={() => handleOpenPersonProfile(person._id)}
-                      className="flex w-full items-center gap-3 rounded-xl p-3 text-left transition hover:bg-slate-50 dark:hover:bg-slate-800"
-                    >
-                      {person.avatar ? (
-                        <img
-                          src={person.avatar}
-                          alt={person.username}
-                          className="h-11 w-11 rounded-full object-cover"
-                        />
-                      ) : (
-                        <div className="flex h-11 w-11 items-center justify-center rounded-full bg-blue-100 font-bold text-blue-600 dark:bg-blue-500/10 dark:text-blue-400">
-                          {(person.fullName || person.username || "U")
-                            .charAt(0)
-                            .toUpperCase()}
-                        </div>
-                      )}
+                  {people.map((person) => {
+                    const personId = String(person._id);
+                    const isSelf = personId === String(currentUser?._id);
 
-                      <div className="min-w-0">
-                        <p className="truncate text-sm font-semibold text-slate-900 dark:text-white">
-                          {person.fullName}
-                        </p>
+                    const isPersonFollowing =
+                      typeof person._connectlyFollowed === "boolean"
+                        ? person._connectlyFollowed
+                        : (currentUser?.following || []).some(
+                            (item) => String(item?._id || item) === personId,
+                          );
 
-                        <p className="truncate text-xs text-slate-500 dark:text-slate-400">
-                          @{person.username}
-                        </p>
+                    const isButtonLoading = loadingPersonId === personId;
+
+                    return (
+                      <div
+                        key={personId}
+                        className="flex items-center gap-3 rounded-xl p-3 transition hover:bg-slate-50 dark:hover:bg-slate-800/70"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => handleOpenPersonProfile(person._id)}
+                          className="flex min-w-0 flex-1 items-center gap-3 text-left"
+                        >
+                          {person.avatar ? (
+                            <img
+                              src={person.avatar}
+                              alt={person.username}
+                              className="h-11 w-11 shrink-0 rounded-full object-cover"
+                            />
+                          ) : (
+                            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-blue-100 font-bold text-blue-600 dark:bg-blue-500/10 dark:text-blue-400">
+                              {(person.fullName || person.username || "U")
+                                .charAt(0)
+                                .toUpperCase()}
+                            </div>
+                          )}
+
+                          <div className="min-w-0">
+                            <p className="truncate text-sm font-semibold text-slate-900 dark:text-white">
+                              {person.fullName || person.username}
+                            </p>
+                            <p className="truncate text-xs text-slate-500 dark:text-slate-400">
+                              @{person.username}
+                            </p>
+                          </div>
+                        </button>
+
+                        {!isSelf && (
+                          <button
+                            type="button"
+                            disabled={
+                              isButtonLoading || Boolean(loadingPersonId)
+                            }
+                            onClick={() => handleListFollowToggle(person)}
+                            className={`flex shrink-0 items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold transition disabled:cursor-not-allowed disabled:opacity-60 ${
+                              isPersonFollowing
+                                ? "border border-slate-200 bg-white text-slate-700 hover:border-red-200 hover:bg-red-50 hover:text-red-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:border-red-500/30 dark:hover:bg-red-500/10 dark:hover:text-red-400"
+                                : "bg-blue-600 text-white hover:bg-blue-700"
+                            }`}
+                          >
+                            {isButtonLoading ? (
+                              <LoaderCircle
+                                size={14}
+                                className="animate-spin"
+                              />
+                            ) : isPersonFollowing ? (
+                              <UserCheck size={14} />
+                            ) : (
+                              <UserPlus size={14} />
+                            )}
+
+                            <span>
+                              {isButtonLoading
+                                ? "Please wait"
+                                : isPersonFollowing
+                                  ? "Following"
+                                  : "Follow"}
+                            </span>
+                          </button>
+                        )}
                       </div>
-                    </button>
-                  ))}
+                    );
+                  })}
                 </div>
               ) : (
                 <div className="py-10 text-center">
@@ -573,7 +665,6 @@ function ProfilePage() {
                     size={32}
                     className="mx-auto text-slate-300 dark:text-slate-600"
                   />
-
                   <p className="mt-3 text-sm font-medium text-slate-500 dark:text-slate-400">
                     No {listType} found.
                   </p>
