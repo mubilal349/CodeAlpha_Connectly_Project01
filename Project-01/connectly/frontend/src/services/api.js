@@ -30,7 +30,11 @@ api.interceptors.request.use(
 api.interceptors.response.use(
   (response) => response,
   (error) => {
-    if (error.response?.status === 401) {
+    const isPasswordChangeRequest = error.config?.url?.includes(
+      "/auth/change-password",
+    );
+
+    if (error.response?.status === 401 && !isPasswordChangeRequest) {
       logout();
 
       if (

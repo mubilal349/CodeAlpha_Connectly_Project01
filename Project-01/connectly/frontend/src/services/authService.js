@@ -41,3 +41,18 @@ export const getCurrentUser = async () => {
     );
   }
 };
+
+// Change authenticated user's password
+export const changePassword = async (passwordData) => {
+  try {
+    const response = await api.patch("/auth/change-password", passwordData);
+
+    return response.data;
+  } catch (error) {
+    throw new Error(
+      error.response?.data?.message ||
+        error.message ||
+        "Unable to change your password. Please try again.",
+    );
+  }
+};
