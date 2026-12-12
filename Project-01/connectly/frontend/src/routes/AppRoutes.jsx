@@ -6,6 +6,7 @@ import FeedPage from "../pages/FeedPage";
 import ProfilePage from "../pages/profile/ProfilePage";
 import ExplorePage from "../pages/ExplorePage";
 import SavedPostsPage from "../pages/SavedPostsPage";
+import FriendsPage from "../pages/FriendsPage";
 
 import LoginPage from "../pages/auth/LoginPage";
 import RegisterPage from "../pages/auth/RegisterPage";
@@ -26,6 +27,7 @@ function AppRoutes() {
           <Route path="/feed" element={<FeedPage />} />
           <Route path="/explore" element={<ExplorePage />} />
           <Route path="/saved" element={<SavedPostsPage />} />
+          <Route path="/friends" element={<FriendsPage />} />
 
           {/* User Profiles */}
           <Route path="/profile" element={<ProfilePage />} />
