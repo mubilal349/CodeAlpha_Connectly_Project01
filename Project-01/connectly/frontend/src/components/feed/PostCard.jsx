@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import {
   Heart,
@@ -14,6 +14,8 @@ import {
   ImagePlus,
   CalendarDays,
   LoaderCircle,
+  Sparkles,
+  Image as ImageIcon,
 } from "lucide-react";
 
 import { useAuth } from "../../context/AuthContext";
@@ -29,6 +31,7 @@ import CommentsSection from "./CommentsSection";
 
 function PostCard({ post, onPostDeleted }) {
   const { user } = useAuth();
+  const imageInputRef = useRef(null);
 
   // Like states
   const [isLiked, setIsLiked] = useState(false);
@@ -56,10 +59,8 @@ function PostCard({ post, onPostDeleted }) {
     post.comments?.length || post.commentsCount || 0,
   );
 
-  // Dropdown states
+  // Menu and delete states
   const [showMenu, setShowMenu] = useState(false);
-
-  // Delete states
   const [isDeleting, setIsDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState("");
 
@@ -68,17 +69,24 @@ function PostCard({ post, onPostDeleted }) {
   const username = post.author?.username || "connectly_user";
   const avatar = post.author?.avatar;
 
-  // Check post ownership
   const isOwnPost = String(post.author?._id) === String(user?._id);
 
-  // Sync post information
+  const initials = authorName
+    .split(" ")
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((part) => part[0])
+    .join("")
+    .toUpperCase();
+
+  // Synchronize updated post information
   useEffect(() => {
     setDisplayedContent(post.content || "");
     setEditedContent(post.content || "");
     setDisplayedImage(post.image || "");
   }, [post.content, post.image]);
 
-  // Clean up image preview URLs
+  // Clean up temporary image preview URLs
   useEffect(() => {
     return () => {
       if (imagePreview) {
@@ -87,7 +95,7 @@ function PostCard({ post, onPostDeleted }) {
     };
   }, [imagePreview]);
 
-  // Check whether the logged-in user has liked this post
+  // Synchronize likes
   useEffect(() => {
     const likes = post.likes || [];
 
@@ -125,7 +133,7 @@ function PostCard({ post, onPostDeleted }) {
     }
   };
 
-  // Open edit mode
+  // Start editing
   const handleStartEditing = () => {
     setEditedContent(displayedContent);
     setSelectedImage(null);
@@ -136,9 +144,9 @@ function PostCard({ post, onPostDeleted }) {
     setShowMenu(false);
   };
 
-  // Select replacement image
-  const handleImageChange = (e) => {
-    const file = e.target.files?.[0];
+  // Select a replacement image
+  const handleImageChange = (event) => {
+    const file = event.target.files?.[0];
 
     if (!file) return;
 
@@ -146,13 +154,13 @@ function PostCard({ post, onPostDeleted }) {
 
     if (!allowedTypes.includes(file.type)) {
       setEditError("Please select a JPG, PNG, or WEBP image.");
-      e.target.value = "";
+      event.target.value = "";
       return;
     }
 
     if (file.size > 5 * 1024 * 1024) {
       setEditError("Image size cannot exceed 5 MB.");
-      e.target.value = "";
+      event.target.value = "";
       return;
     }
 
@@ -160,19 +168,25 @@ function PostCard({ post, onPostDeleted }) {
     setImagePreview(URL.createObjectURL(file));
     setRemoveExistingImage(false);
     setEditError("");
+
+    event.target.value = "";
   };
 
-  // Remove image
+  // Remove selected or existing image
   const handleRemoveImage = () => {
     setSelectedImage(null);
     setImagePreview("");
     setRemoveExistingImage(true);
     setEditError("");
+
+    if (imageInputRef.current) {
+      imageInputRef.current.value = "";
+    }
   };
 
-  // Update post text and image
-  const handleUpdatePost = async (e) => {
-    e.preventDefault();
+  // Save post changes
+  const handleUpdatePost = async (event) => {
+    event.preventDefault();
 
     if (!isOwnPost || isUpdating) return;
 
@@ -202,17 +216,15 @@ function PostCard({ post, onPostDeleted }) {
       const updatedPost = response.post;
 
       setDisplayedContent(updatedPost?.content ?? editedContent.trim());
-
       setEditedContent(updatedPost?.content ?? editedContent.trim());
-
       setDisplayedImage(updatedPost?.image || "");
+
       setSelectedImage(null);
       setImagePreview("");
       setRemoveExistingImage(false);
       setIsEditing(false);
     } catch (error) {
       console.error("Unable to update post:", error);
-
       setEditError(error.message || "Unable to update post. Please try again.");
     } finally {
       setIsUpdating(false);
@@ -229,7 +241,7 @@ function PostCard({ post, onPostDeleted }) {
     setIsEditing(false);
   };
 
-  // Update comments count
+  // Update comment count
   const handleCommentsCountChange = useCallback((count) => {
     setCommentsCount(count);
   }, []);
@@ -276,6 +288,8 @@ function PostCard({ post, onPostDeleted }) {
       } else if (navigator.clipboard) {
         await navigator.clipboard.writeText(shareUrl);
         alert("Post link copied!");
+      } else {
+        alert("Sharing is not supported in this browser.");
       }
     } catch (error) {
       if (error.name !== "AbortError") {
@@ -294,28 +308,36 @@ function PostCard({ post, onPostDeleted }) {
     : "Recently";
 
   return (
-    <article className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm transition-shadow duration-200 hover:shadow-md dark:border-slate-800 dark:bg-slate-900">
+    <article className="group overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-sm transition-all duration-300 hover:border-blue-200 hover:shadow-lg dark:border-slate-800 dark:bg-slate-900 dark:hover:border-slate-700">
       {/* Post Header */}
-      <div className="flex items-center justify-between gap-3 p-4 sm:p-5">
+      <div className="flex items-center justify-between gap-3 px-4 pt-5 sm:px-5">
         <div className="flex min-w-0 items-center gap-3">
           {avatar ? (
             <img
               src={avatar}
               alt={authorName}
-              className="h-11 w-11 shrink-0 rounded-full border border-slate-200 object-cover dark:border-slate-700"
+              className="h-12 w-12 shrink-0 rounded-full border-2 border-white object-cover shadow-sm dark:border-slate-800"
             />
           ) : (
-            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-blue-50 text-blue-600 dark:bg-blue-500/10 dark:text-blue-400">
-              <UserRound size={21} />
+            <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-blue-500 to-indigo-600 text-sm font-bold text-white shadow-sm">
+              {initials || <UserRound size={21} />}
             </div>
           )}
 
           <div className="min-w-0">
-            <h3 className="truncate text-sm font-bold text-slate-900 dark:text-white">
-              {authorName}
-            </h3>
+            <div className="flex flex-wrap items-center gap-2">
+              <h3 className="truncate text-sm font-bold text-slate-900 dark:text-white">
+                {authorName}
+              </h3>
 
-            <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
+              {isOwnPost && (
+                <span className="rounded-full bg-blue-50 px-2 py-0.5 text-[10px] font-bold text-blue-600 dark:bg-blue-500/10 dark:text-blue-400">
+                  YOU
+                </span>
+              )}
+            </div>
+
+            <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
               <span>@{username}</span>
               <span>·</span>
               <CalendarDays size={12} />
@@ -325,75 +347,77 @@ function PostCard({ post, onPostDeleted }) {
         </div>
 
         {/* Post Menu */}
-        <div className="relative shrink-0">
-          <button
-            type="button"
-            aria-label="More post options"
-            aria-expanded={showMenu}
-            onClick={() => setShowMenu((current) => !current)}
-            className="rounded-xl p-2 text-slate-500 transition hover:bg-slate-100 hover:text-slate-800 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
-          >
-            <MoreHorizontal size={21} />
-          </button>
+        {isOwnPost && (
+          <div className="relative shrink-0">
+            <button
+              type="button"
+              aria-label="More post options"
+              aria-expanded={showMenu}
+              onClick={() => setShowMenu((current) => !current)}
+              className="rounded-xl p-2.5 text-slate-500 transition hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
+            >
+              <MoreHorizontal size={21} />
+            </button>
 
-          {showMenu && isOwnPost && (
-            <>
-              <button
-                type="button"
-                aria-label="Close post menu"
-                onClick={() => setShowMenu(false)}
-                className="fixed inset-0 z-10 cursor-default"
-              />
-
-              <div className="absolute right-0 top-full z-20 mt-2 w-48 rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl dark:border-slate-700 dark:bg-slate-800">
+            {showMenu && (
+              <>
                 <button
                   type="button"
-                  onClick={handleStartEditing}
-                  className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2.5 text-sm font-medium text-slate-700 transition hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-700"
-                >
-                  <Pencil size={16} />
-                  Edit post
-                </button>
+                  aria-label="Close post menu"
+                  onClick={() => setShowMenu(false)}
+                  className="fixed inset-0 z-10 cursor-default"
+                />
 
-                <button
-                  type="button"
-                  onClick={handleDeletePost}
-                  disabled={isDeleting}
-                  className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2.5 text-sm font-medium text-red-600 transition hover:bg-red-50 disabled:opacity-50 dark:text-red-400 dark:hover:bg-red-500/10"
-                >
-                  <Trash2 size={16} />
-                  Delete post
-                </button>
-              </div>
-            </>
-          )}
-        </div>
+                <div className="absolute right-0 top-full z-20 mt-2 w-48 rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl dark:border-slate-700 dark:bg-slate-800">
+                  <button
+                    type="button"
+                    onClick={handleStartEditing}
+                    className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2.5 text-sm font-medium text-slate-700 transition hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-700"
+                  >
+                    <Pencil size={16} />
+                    Edit post
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleDeletePost}
+                    disabled={isDeleting}
+                    className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2.5 text-sm font-medium text-red-600 transition hover:bg-red-50 disabled:opacity-50 dark:text-red-400 dark:hover:bg-red-500/10"
+                  >
+                    <Trash2 size={16} />
+                    Delete post
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Post Content / Edit Form */}
       {isEditing ? (
         <form
           onSubmit={handleUpdatePost}
-          className="border-y border-blue-100 bg-blue-50/40 px-4 py-4 dark:border-blue-500/20 dark:bg-blue-500/5 sm:px-5"
+          className="mx-4 mt-4 rounded-2xl border border-blue-100 bg-blue-50/50 p-4 dark:border-blue-500/20 dark:bg-blue-500/5 sm:mx-5 sm:p-5"
         >
-          <div className="mb-3 flex items-center justify-between">
+          <div className="mb-4 flex items-center justify-between gap-3">
             <div>
               <h4 className="text-sm font-bold text-slate-900 dark:text-white">
                 Edit your post
               </h4>
-              <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                Update your text or change the attached image.
+              <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                Make changes to your post.
               </p>
             </div>
 
-            <span className="rounded-lg bg-white px-2 py-1 text-xs font-medium text-slate-500 dark:bg-slate-800 dark:text-slate-400">
+            <span className="rounded-lg bg-blue-100 px-2.5 py-1 text-xs font-semibold text-blue-700 dark:bg-blue-500/10 dark:text-blue-400">
               Editing
             </span>
           </div>
 
           <textarea
             value={editedContent}
-            onChange={(e) => setEditedContent(e.target.value)}
+            onChange={(event) => setEditedContent(event.target.value)}
             maxLength={2000}
             rows={4}
             autoFocus
@@ -413,12 +437,12 @@ function PostCard({ post, onPostDeleted }) {
                 <h5 className="text-sm font-semibold text-slate-800 dark:text-white">
                   Post image
                 </h5>
-                <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
                   Add, replace or remove your image.
                 </p>
               </div>
 
-              <ImagePlus
+              <ImageIcon
                 size={19}
                 className="text-blue-600 dark:text-blue-400"
               />
@@ -472,6 +496,7 @@ function PostCard({ post, onPostDeleted }) {
                   : "Upload an image"}
 
               <input
+                ref={imageInputRef}
                 type="file"
                 accept="image/jpeg,image/png,image/webp"
                 onChange={handleImageChange}
@@ -485,14 +510,12 @@ function PostCard({ post, onPostDeleted }) {
             </p>
           </div>
 
-          {/* Edit Error */}
           {editError && (
             <p className="mt-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2.5 text-xs font-medium text-red-600 dark:border-red-500/20 dark:bg-red-500/10 dark:text-red-400">
               {editError}
             </p>
           )}
 
-          {/* Edit Actions */}
           <div className="mt-4 flex flex-wrap justify-end gap-2">
             <button
               type="button"
@@ -527,7 +550,7 @@ function PostCard({ post, onPostDeleted }) {
         <>
           {/* Post Text */}
           {displayedContent && (
-            <div className="px-4 pb-4 sm:px-5">
+            <div className="px-4 pb-4 pt-4 sm:px-5">
               <p className="whitespace-pre-wrap break-words text-sm leading-7 text-slate-700 dark:text-slate-300">
                 {displayedContent}
               </p>
@@ -536,7 +559,7 @@ function PostCard({ post, onPostDeleted }) {
 
           {/* Post Image */}
           {displayedImage && (
-            <div className="overflow-hidden border-y border-slate-100 bg-slate-50 dark:border-slate-800 dark:bg-slate-950">
+            <div className="mt-1 overflow-hidden border-y border-slate-100 bg-slate-50 dark:border-slate-800 dark:bg-slate-950">
               <img
                 src={displayedImage}
                 alt="Post attachment"
@@ -548,11 +571,13 @@ function PostCard({ post, onPostDeleted }) {
         </>
       )}
 
-      {/* Engagement Counts */}
-      <div className="flex items-center justify-between px-4 py-3 text-xs text-slate-500 dark:text-slate-400 sm:px-5">
-        <div className="flex items-center gap-2">
-          <span className="flex items-center gap-1.5">
-            <Heart size={13} className="text-red-500" />
+      {/* Engagement Summary */}
+      <div className="flex items-center justify-between px-4 py-3.5 text-xs text-slate-500 dark:text-slate-400 sm:px-5">
+        <div className="flex items-center gap-1.5">
+          <span className="flex h-5 w-5 items-center justify-center rounded-full bg-red-50 text-red-500 dark:bg-red-500/10">
+            <Heart size={11} fill="currentColor" />
+          </span>
+          <span>
             {likesCount} {likesCount === 1 ? "like" : "likes"}
           </span>
         </div>
@@ -568,7 +593,6 @@ function PostCard({ post, onPostDeleted }) {
 
       {/* Post Actions */}
       <div className="mx-4 flex items-center justify-between gap-1 border-t border-slate-100 py-2 dark:border-slate-800 sm:mx-5">
-        {/* Like */}
         <button
           type="button"
           onClick={handleLike}
@@ -581,7 +605,6 @@ function PostCard({ post, onPostDeleted }) {
           <span>{isLiking ? "Please wait..." : "Like"}</span>
         </button>
 
-        {/* Comment */}
         <button
           type="button"
           onClick={() => setIsCommentsOpen((current) => !current)}
@@ -596,7 +619,6 @@ function PostCard({ post, onPostDeleted }) {
           Comment
         </button>
 
-        {/* Share */}
         <button
           type="button"
           onClick={handleShare}
@@ -606,7 +628,6 @@ function PostCard({ post, onPostDeleted }) {
           Share
         </button>
 
-        {/* Bookmark */}
         <button
           type="button"
           onClick={() => setIsSaved((current) => !current)}
