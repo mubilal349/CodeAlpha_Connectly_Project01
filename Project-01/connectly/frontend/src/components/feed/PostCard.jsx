@@ -27,6 +27,8 @@ import {
   deletePost,
 } from "../../services/postService";
 
+import { savePost, unsavePost } from "../../services/savedPostService";
+
 import CommentsSection from "./CommentsSection";
 
 function PostCard({ post, onPostDeleted }) {
@@ -40,7 +42,10 @@ function PostCard({ post, onPostDeleted }) {
   const [likeError, setLikeError] = useState("");
 
   // Bookmark state
-  const [isSaved, setIsSaved] = useState(false);
+
+  const [isSaved, setIsSaved] = useState(Boolean(post.isSaved));
+  const [isSaving, setIsSaving] = useState(false);
+  const [saveError, setSaveError] = useState("");
 
   // Edit states
   const [isEditing, setIsEditing] = useState(false);
@@ -86,6 +91,11 @@ function PostCard({ post, onPostDeleted }) {
     setDisplayedImage(post.image || "");
   }, [post.content, post.image]);
 
+  // Synchronize saved status when post data changes
+  useEffect(() => {
+    setIsSaved(Boolean(post.isSaved));
+  }, [post._id, post.isSaved]);
+
   // Clean up temporary image preview URLs
   useEffect(() => {
     return () => {
@@ -130,6 +140,32 @@ function PostCard({ post, onPostDeleted }) {
       setLikeError(error.message || "Unable to update like. Please try again.");
     } finally {
       setIsLiking(false);
+    }
+  };
+
+  // Save or unsave a post
+  const handleSavePost = async () => {
+    if (isSaving) return;
+
+    setIsSaving(true);
+    setSaveError("");
+
+    try {
+      if (isSaved) {
+        await unsavePost(post._id);
+        setIsSaved(false);
+      } else {
+        await savePost(post._id);
+        setIsSaved(true);
+      }
+    } catch (error) {
+      console.error("Unable to update saved post:", error);
+
+      setSaveError(
+        error.message || "Unable to update bookmark. Please try again.",
+      );
+    } finally {
+      setIsSaving(false);
     }
   };
 
@@ -630,15 +666,22 @@ function PostCard({ post, onPostDeleted }) {
 
         <button
           type="button"
-          onClick={() => setIsSaved((current) => !current)}
+          onClick={handleSavePost}
+          disabled={isSaving}
           aria-label={isSaved ? "Remove bookmark" : "Save post"}
-          className={`hidden rounded-xl p-3 transition hover:bg-slate-50 dark:hover:bg-slate-800 sm:block ${
+          aria-pressed={isSaved}
+          title={isSaved ? "Remove from saved posts" : "Save post"}
+          className={`hidden rounded-xl p-3 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50 dark:hover:bg-slate-800 sm:block ${
             isSaved
               ? "text-blue-600 dark:text-blue-400"
               : "text-slate-500 dark:text-slate-400"
           }`}
         >
-          <Bookmark size={18} fill={isSaved ? "currentColor" : "none"} />
+          {isSaving ? (
+            <LoaderCircle size={18} className="animate-spin" />
+          ) : (
+            <Bookmark size={18} fill={isSaved ? "currentColor" : "none"} />
+          )}
         </button>
       </div>
 
@@ -646,6 +689,12 @@ function PostCard({ post, onPostDeleted }) {
       {likeError && (
         <p className="mx-5 mb-3 rounded-lg bg-red-50 px-3 py-2 text-xs text-red-600 dark:bg-red-500/10 dark:text-red-400">
           {likeError}
+        </p>
+      )}
+
+      {saveError && (
+        <p className="mx-5 mb-3 rounded-lg bg-red-50 px-3 py-2 text-xs text-red-600 dark:bg-red-500/10 dark:text-red-400">
+          {saveError}
         </p>
       )}
 

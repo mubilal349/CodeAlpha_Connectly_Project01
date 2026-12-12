@@ -13,6 +13,7 @@ import {
 import CreatePost from "../components/feed/CreatePost";
 import PostCard from "../components/feed/PostCard";
 import { getAllPosts } from "../services/postService";
+import { getSavedPosts } from "../services/savedPostService";
 
 function FeedPage() {
   const [posts, setPosts] = useState([]);
@@ -27,7 +28,26 @@ function FeedPage() {
       const response = await getAllPosts();
 
       if (response.success) {
-        setPosts(response.posts || []);
+        let savedPostIds = new Set();
+
+        try {
+          const savedResponse = await getSavedPosts();
+
+          if (savedResponse.success) {
+            savedPostIds = new Set(
+              (savedResponse.posts || []).map((post) => String(post._id)),
+            );
+          }
+        } catch (savedError) {
+          console.error("Unable to fetch saved post status:", savedError);
+        }
+
+        const postsWithSavedStatus = (response.posts || []).map((post) => ({
+          ...post,
+          isSaved: savedPostIds.has(String(post._id)),
+        }));
+
+        setPosts(postsWithSavedStatus);
       } else {
         setError(response.message || "Unable to load posts.");
       }

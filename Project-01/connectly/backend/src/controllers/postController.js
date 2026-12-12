@@ -1,5 +1,6 @@
 import mongoose from "mongoose";
 import Post from "../models/Post.js";
+import User from "../models/User.js";
 import Notification from "../models/Notification.js";
 import uploadToCloudinary from "../services/cloudinaryService.js";
 
@@ -453,6 +454,136 @@ export const unlikePost = async (req, res) => {
     return res.status(500).json({
       success: false,
       message: "Server error while unliking post.",
+    });
+  }
+};
+
+// Save a post
+export const savePost = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const userId = req.user._id;
+
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid post ID.",
+      });
+    }
+
+    const post = await Post.findById(id);
+
+    if (!post) {
+      return res.status(404).json({
+        success: false,
+        message: "Post not found.",
+      });
+    }
+
+    await User.findByIdAndUpdate(userId, {
+      $addToSet: { savedPosts: post._id },
+    });
+
+    return res.status(200).json({
+      success: true,
+      message: "Post saved successfully!",
+      saved: true,
+      postId: post._id,
+    });
+  } catch (error) {
+    console.error("Save Post Error:", error.message);
+
+    return res.status(500).json({
+      success: false,
+      message: "Server error while saving post.",
+    });
+  }
+};
+
+// Unsave a post
+export const unsavePost = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const userId = req.user._id;
+
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid post ID.",
+      });
+    }
+
+    const result = await User.findByIdAndUpdate(
+      userId,
+      {
+        $pull: { savedPosts: id },
+      },
+      { new: true },
+    );
+
+    if (!result) {
+      return res.status(404).json({
+        success: false,
+        message: "User not found.",
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: "Post removed from saved posts.",
+      saved: false,
+      postId: id,
+    });
+  } catch (error) {
+    console.error("Unsave Post Error:", error.message);
+
+    return res.status(500).json({
+      success: false,
+      message: "Server error while removing saved post.",
+    });
+  }
+};
+
+// Get saved posts
+export const getSavedPosts = async (req, res) => {
+  try {
+    const user = await User.findById(req.user._id)
+      .select("savedPosts")
+      .populate({
+        path: "savedPosts",
+        populate: [
+          {
+            path: "author",
+            select: "username fullName avatar",
+          },
+          {
+            path: "likes",
+            select: "username fullName avatar",
+          },
+        ],
+      });
+
+    if (!user) {
+      return res.status(404).json({
+        success: false,
+        message: "User not found.",
+      });
+    }
+
+    // Remove deleted posts and show recently saved posts first.
+    const posts = user.savedPosts.filter(Boolean).reverse();
+
+    return res.status(200).json({
+      success: true,
+      count: posts.length,
+      posts,
+    });
+  } catch (error) {
+    console.error("Get Saved Posts Error:", error.message);
+
+    return res.status(500).json({
+      success: false,
+      message: "Server error while fetching saved posts.",
     });
   }
 };

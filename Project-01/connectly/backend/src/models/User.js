@@ -70,6 +70,14 @@ const userSchema = new mongoose.Schema(
         ref: "User",
       },
     ],
+
+    // Posts saved by this user
+    savedPosts: [
+      {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: "Post",
+      },
+    ],
   },
   {
     timestamps: true,
