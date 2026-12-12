@@ -21,7 +21,7 @@ router.get("/:id", getPostById);
 
 // Protected routes
 router.post("/", protect, upload.single("image"), createPost);
-router.put("/:id", protect, updatePost);
+router.put("/:id", protect, upload.single("image"), updatePost);
 router.delete("/:id", protect, deletePost);
 router.post("/:id/like", protect, likePost);
 router.delete("/:id/like", protect, unlikePost);

@@ -175,7 +175,7 @@ export const getPostById = async (req, res) => {
 export const updatePost = async (req, res) => {
   try {
     const { id } = req.params;
-    const { content, image } = req.body;
+    const { content, image, removeImage } = req.body;
 
     if (!mongoose.Types.ObjectId.isValid(id)) {
       return res.status(400).json({
@@ -184,19 +184,16 @@ export const updatePost = async (req, res) => {
       });
     }
 
-    if (content === undefined && image === undefined) {
+    if (
+      content === undefined &&
+      image === undefined &&
+      !req.file &&
+      removeImage !== true &&
+      removeImage !== "true"
+    ) {
       return res.status(400).json({
         success: false,
-        message: "Provide content or image to update.",
-      });
-    }
-
-    const validationError = validatePostInput({ content, image });
-
-    if (validationError) {
-      return res.status(400).json({
-        success: false,
-        message: validationError,
+        message: "Provide content or an image to update.",
       });
     }
 
@@ -216,12 +213,58 @@ export const updatePost = async (req, res) => {
       });
     }
 
+    // Validate text content
     if (content !== undefined) {
+      if (typeof content !== "string") {
+        return res.status(400).json({
+          success: false,
+          message: "Post content must be text.",
+        });
+      }
+
+      if (content.length > 2000) {
+        return res.status(400).json({
+          success: false,
+          message: "Post content cannot exceed 2000 characters.",
+        });
+      }
+
       post.content = content.trim();
     }
 
-    if (image !== undefined) {
+    // Remove existing image
+    if (removeImage === true || removeImage === "true") {
+      post.image = "";
+    }
+
+    // Upload replacement image to Cloudinary
+    if (req.file) {
+      const uploadedImage = await uploadToCloudinary(
+        req.file.buffer,
+        "connectly/posts",
+      );
+
+      post.image = uploadedImage.url;
+    } else if (
+      image !== undefined &&
+      removeImage !== true &&
+      removeImage !== "true"
+    ) {
+      if (typeof image !== "string") {
+        return res.status(400).json({
+          success: false,
+          message: "Image must be a valid URL string.",
+        });
+      }
+
       post.image = image.trim();
+    }
+
+    if (!post.content?.trim() && !post.image) {
+      return res.status(400).json({
+        success: false,
+        message: "A post must contain text or an image.",
+      });
     }
 
     await post.save();
@@ -236,7 +279,7 @@ export const updatePost = async (req, res) => {
       post: updatedPost,
     });
   } catch (error) {
-    console.error("Update Post Error:", error.message);
+    console.error("Update Post Error:", error);
 
     if (error.name === "ValidationError") {
       return res.status(400).json({

@@ -50,14 +50,38 @@ export const createPost = async (postData) => {
 };
 
 // Update a post
-export const updatePost = async (postId, postData) => {
-  const response = await axios.put(
-    `${API_URL}/${postId}`,
-    postData,
-    getAuthConfig(),
-  );
 
-  return response.data;
+// Update a post
+export const updatePost = async (postId, postData) => {
+  try {
+    const formData = new FormData();
+
+    if (postData.content !== undefined) {
+      formData.append("content", postData.content);
+    }
+
+    if (postData.image instanceof File) {
+      formData.append("image", postData.image);
+    }
+
+    if (postData.removeImage) {
+      formData.append("removeImage", "true");
+    }
+
+    const response = await axios.put(
+      `${API_URL}/${postId}`,
+      formData,
+      getAuthConfig(),
+    );
+
+    return response.data;
+  } catch (error) {
+    throw new Error(
+      error.response?.data?.message ||
+        error.message ||
+        "Unable to update post. Please try again.",
+    );
+  }
 };
 
 // Delete a post

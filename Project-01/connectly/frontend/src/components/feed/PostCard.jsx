@@ -11,6 +11,9 @@ import {
   Pencil,
   X,
   Check,
+  ImagePlus,
+  CalendarDays,
+  LoaderCircle,
 } from "lucide-react";
 
 import { useAuth } from "../../context/AuthContext";
@@ -40,6 +43,10 @@ function PostCard({ post, onPostDeleted }) {
   const [isEditing, setIsEditing] = useState(false);
   const [editedContent, setEditedContent] = useState(post.content || "");
   const [displayedContent, setDisplayedContent] = useState(post.content || "");
+  const [displayedImage, setDisplayedImage] = useState(post.image || "");
+  const [selectedImage, setSelectedImage] = useState(null);
+  const [imagePreview, setImagePreview] = useState("");
+  const [removeExistingImage, setRemoveExistingImage] = useState(false);
   const [isUpdating, setIsUpdating] = useState(false);
   const [editError, setEditError] = useState("");
 
@@ -60,16 +67,25 @@ function PostCard({ post, onPostDeleted }) {
   const authorName = post.author?.fullName || "Connectly User";
   const username = post.author?.username || "connectly_user";
   const avatar = post.author?.avatar;
-  const postImage = post.image;
 
   // Check post ownership
   const isOwnPost = String(post.author?._id) === String(user?._id);
 
-  // Sync displayed content when the post changes
+  // Sync post information
   useEffect(() => {
     setDisplayedContent(post.content || "");
     setEditedContent(post.content || "");
-  }, [post.content]);
+    setDisplayedImage(post.image || "");
+  }, [post.content, post.image]);
+
+  // Clean up image preview URLs
+  useEffect(() => {
+    return () => {
+      if (imagePreview) {
+        URL.revokeObjectURL(imagePreview);
+      }
+    };
+  }, [imagePreview]);
 
   // Check whether the logged-in user has liked this post
   useEffect(() => {
@@ -77,7 +93,6 @@ function PostCard({ post, onPostDeleted }) {
 
     const alreadyLiked = likes.some((like) => {
       const likedUserId = like?._id || like;
-
       return String(likedUserId) === String(user?._id);
     });
 
@@ -95,18 +110,15 @@ function PostCard({ post, onPostDeleted }) {
     try {
       if (isLiked) {
         await unlikePost(post._id);
-
         setIsLiked(false);
         setLikesCount((count) => Math.max(0, count - 1));
       } else {
         await likePost(post._id);
-
         setIsLiked(true);
         setLikesCount((count) => count + 1);
       }
     } catch (error) {
       console.error("Unable to update post like:", error);
-
       setLikeError(error.message || "Unable to update like. Please try again.");
     } finally {
       setIsLiking(false);
@@ -116,18 +128,58 @@ function PostCard({ post, onPostDeleted }) {
   // Open edit mode
   const handleStartEditing = () => {
     setEditedContent(displayedContent);
+    setSelectedImage(null);
+    setImagePreview("");
+    setRemoveExistingImage(false);
     setEditError("");
     setIsEditing(true);
     setShowMenu(false);
   };
 
-  // Update post content
+  // Select replacement image
+  const handleImageChange = (e) => {
+    const file = e.target.files?.[0];
+
+    if (!file) return;
+
+    const allowedTypes = ["image/jpeg", "image/png", "image/webp"];
+
+    if (!allowedTypes.includes(file.type)) {
+      setEditError("Please select a JPG, PNG, or WEBP image.");
+      e.target.value = "";
+      return;
+    }
+
+    if (file.size > 5 * 1024 * 1024) {
+      setEditError("Image size cannot exceed 5 MB.");
+      e.target.value = "";
+      return;
+    }
+
+    setSelectedImage(file);
+    setImagePreview(URL.createObjectURL(file));
+    setRemoveExistingImage(false);
+    setEditError("");
+  };
+
+  // Remove image
+  const handleRemoveImage = () => {
+    setSelectedImage(null);
+    setImagePreview("");
+    setRemoveExistingImage(true);
+    setEditError("");
+  };
+
+  // Update post text and image
   const handleUpdatePost = async (e) => {
     e.preventDefault();
 
     if (!isOwnPost || isUpdating) return;
 
-    if (!editedContent.trim() && !post.image) {
+    const willHaveImage =
+      Boolean(selectedImage) || Boolean(displayedImage && !removeExistingImage);
+
+    if (!editedContent.trim() && !willHaveImage) {
       setEditError("A post must contain text or an image.");
       return;
     }
@@ -140,17 +192,23 @@ function PostCard({ post, onPostDeleted }) {
         content: editedContent.trim(),
       };
 
-      // Preserve the existing image while updating the text.
-      if (post.image) {
-        updateData.image = post.image;
+      if (selectedImage) {
+        updateData.image = selectedImage;
+      } else if (removeExistingImage) {
+        updateData.removeImage = true;
       }
 
       const response = await updatePost(post._id, updateData);
+      const updatedPost = response.post;
 
-      const updatedContent = response.post?.content ?? editedContent.trim();
+      setDisplayedContent(updatedPost?.content ?? editedContent.trim());
 
-      setDisplayedContent(updatedContent);
-      setEditedContent(updatedContent);
+      setEditedContent(updatedPost?.content ?? editedContent.trim());
+
+      setDisplayedImage(updatedPost?.image || "");
+      setSelectedImage(null);
+      setImagePreview("");
+      setRemoveExistingImage(false);
       setIsEditing(false);
     } catch (error) {
       console.error("Unable to update post:", error);
@@ -164,6 +222,9 @@ function PostCard({ post, onPostDeleted }) {
   // Cancel editing
   const handleCancelEditing = () => {
     setEditedContent(displayedContent);
+    setSelectedImage(null);
+    setImagePreview("");
+    setRemoveExistingImage(false);
     setEditError("");
     setIsEditing(false);
   };
@@ -189,7 +250,6 @@ function PostCard({ post, onPostDeleted }) {
 
     try {
       await deletePost(post._id);
-
       onPostDeleted?.(post._id);
     } catch (error) {
       console.error("Unable to delete post:", error);
@@ -215,7 +275,6 @@ function PostCard({ post, onPostDeleted }) {
         });
       } else if (navigator.clipboard) {
         await navigator.clipboard.writeText(shareUrl);
-
         alert("Post link copied!");
       }
     } catch (error) {
@@ -235,75 +294,103 @@ function PostCard({ post, onPostDeleted }) {
     : "Recently";
 
   return (
-    <article className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900">
+    <article className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm transition-shadow duration-200 hover:shadow-md dark:border-slate-800 dark:bg-slate-900">
       {/* Post Header */}
-      <div className="flex items-center justify-between p-4 sm:p-5">
+      <div className="flex items-center justify-between gap-3 p-4 sm:p-5">
         <div className="flex min-w-0 items-center gap-3">
           {avatar ? (
             <img
               src={avatar}
               alt={authorName}
-              className="h-11 w-11 shrink-0 rounded-full object-cover"
+              className="h-11 w-11 shrink-0 rounded-full border border-slate-200 object-cover dark:border-slate-700"
             />
           ) : (
-            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-blue-100 text-blue-600 dark:bg-blue-500/10 dark:text-blue-400">
-              <UserRound size={22} />
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-blue-50 text-blue-600 dark:bg-blue-500/10 dark:text-blue-400">
+              <UserRound size={21} />
             </div>
           )}
 
           <div className="min-w-0">
-            <h3 className="truncate text-sm font-semibold text-slate-900 dark:text-white">
+            <h3 className="truncate text-sm font-bold text-slate-900 dark:text-white">
               {authorName}
             </h3>
 
-            <p className="truncate text-xs text-slate-500 dark:text-slate-400">
-              @{username} · {formattedDate}
-            </p>
+            <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
+              <span>@{username}</span>
+              <span>·</span>
+              <CalendarDays size={12} />
+              <span>{formattedDate}</span>
+            </div>
           </div>
         </div>
 
-        {/* Post Options */}
-        <div className="relative">
+        {/* Post Menu */}
+        <div className="relative shrink-0">
           <button
             type="button"
             aria-label="More post options"
             aria-expanded={showMenu}
             onClick={() => setShowMenu((current) => !current)}
-            className="rounded-full p-2 text-slate-500 transition hover:bg-slate-100 dark:hover:bg-slate-800"
+            className="rounded-xl p-2 text-slate-500 transition hover:bg-slate-100 hover:text-slate-800 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
           >
             <MoreHorizontal size={21} />
           </button>
 
           {showMenu && isOwnPost && (
-            <div className="absolute right-0 top-full z-20 mt-2 w-44 rounded-xl border border-slate-200 bg-white p-1 shadow-lg dark:border-slate-700 dark:bg-slate-800">
-              {/* Edit Post */}
+            <>
               <button
                 type="button"
-                onClick={handleStartEditing}
-                className="flex w-full items-center gap-2 rounded-lg px-3 py-2.5 text-sm font-medium text-slate-700 transition hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-700"
-              >
-                <Pencil size={17} />
-                Edit Post
-              </button>
+                aria-label="Close post menu"
+                onClick={() => setShowMenu(false)}
+                className="fixed inset-0 z-10 cursor-default"
+              />
 
-              {/* Delete Post */}
-              <button
-                type="button"
-                onClick={handleDeletePost}
-                disabled={isDeleting}
-                className="flex w-full items-center gap-2 rounded-lg px-3 py-2.5 text-sm font-medium text-red-600 transition hover:bg-red-50 disabled:opacity-50 dark:text-red-400 dark:hover:bg-red-500/10"
-              >
-                <Trash2 size={17} />
-                Delete Post
-              </button>
-            </div>
+              <div className="absolute right-0 top-full z-20 mt-2 w-48 rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl dark:border-slate-700 dark:bg-slate-800">
+                <button
+                  type="button"
+                  onClick={handleStartEditing}
+                  className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2.5 text-sm font-medium text-slate-700 transition hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-700"
+                >
+                  <Pencil size={16} />
+                  Edit post
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleDeletePost}
+                  disabled={isDeleting}
+                  className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2.5 text-sm font-medium text-red-600 transition hover:bg-red-50 disabled:opacity-50 dark:text-red-400 dark:hover:bg-red-500/10"
+                >
+                  <Trash2 size={16} />
+                  Delete post
+                </button>
+              </div>
+            </>
           )}
         </div>
       </div>
 
       {/* Post Content / Edit Form */}
       {isEditing ? (
-        <form onSubmit={handleUpdatePost} className="px-4 pb-4 sm:px-5">
+        <form
+          onSubmit={handleUpdatePost}
+          className="border-y border-blue-100 bg-blue-50/40 px-4 py-4 dark:border-blue-500/20 dark:bg-blue-500/5 sm:px-5"
+        >
+          <div className="mb-3 flex items-center justify-between">
+            <div>
+              <h4 className="text-sm font-bold text-slate-900 dark:text-white">
+                Edit your post
+              </h4>
+              <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                Update your text or change the attached image.
+              </p>
+            </div>
+
+            <span className="rounded-lg bg-white px-2 py-1 text-xs font-medium text-slate-500 dark:bg-slate-800 dark:text-slate-400">
+              Editing
+            </span>
+          </div>
+
           <textarea
             value={editedContent}
             onChange={(e) => setEditedContent(e.target.value)}
@@ -311,83 +398,187 @@ function PostCard({ post, onPostDeleted }) {
             rows={4}
             autoFocus
             disabled={isUpdating}
-            className="w-full resize-y rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm text-slate-800 outline-none focus:border-blue-500 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
             placeholder="What's on your mind?"
+            className="w-full resize-y rounded-xl border border-slate-200 bg-white p-3.5 text-sm leading-6 text-slate-800 outline-none transition placeholder:text-slate-400 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/10 disabled:opacity-60 dark:border-slate-700 dark:bg-slate-900 dark:text-white dark:placeholder:text-slate-500"
           />
 
-          <div className="mt-2 flex items-center justify-between">
-            <span className="text-xs text-slate-400">
-              {editedContent.length}/2000
-            </span>
-
-            <div className="flex gap-2">
-              <button
-                type="button"
-                onClick={handleCancelEditing}
-                disabled={isUpdating}
-                className="flex items-center gap-1 rounded-lg px-3 py-2 text-sm text-slate-600 transition hover:bg-slate-100 disabled:opacity-50 dark:text-slate-300 dark:hover:bg-slate-700"
-              >
-                <X size={16} />
-                Cancel
-              </button>
-
-              <button
-                type="submit"
-                disabled={isUpdating}
-                className="flex items-center gap-1 rounded-lg bg-blue-600 px-3 py-2 text-sm font-medium text-white transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60"
-              >
-                <Check size={16} />
-                {isUpdating ? "Saving..." : "Save"}
-              </button>
-            </div>
+          <div className="mt-1.5 text-right text-xs text-slate-400">
+            {editedContent.length}/2000 characters
           </div>
 
-          {editError && (
-            <p className="mt-2 text-xs text-red-500">{editError}</p>
-          )}
-        </form>
-      ) : (
-        displayedContent && (
-          <div className="px-4 pb-4 sm:px-5">
-            <p className="whitespace-pre-wrap break-words text-sm leading-7 text-slate-700 dark:text-slate-300">
-              {displayedContent}
+          {/* Image Editor */}
+          <div className="mt-4 rounded-xl border border-slate-200 bg-white p-3 dark:border-slate-700 dark:bg-slate-900 sm:p-4">
+            <div className="mb-3 flex items-center justify-between">
+              <div>
+                <h5 className="text-sm font-semibold text-slate-800 dark:text-white">
+                  Post image
+                </h5>
+                <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                  Add, replace or remove your image.
+                </p>
+              </div>
+
+              <ImagePlus
+                size={19}
+                className="text-blue-600 dark:text-blue-400"
+              />
+            </div>
+
+            {(imagePreview || (displayedImage && !removeExistingImage)) && (
+              <div className="relative mb-3 overflow-hidden rounded-xl border border-slate-200 bg-slate-50 dark:border-slate-700 dark:bg-slate-800">
+                <img
+                  src={imagePreview || displayedImage}
+                  alt="Post image preview"
+                  className="max-h-72 w-full object-contain"
+                />
+
+                <button
+                  type="button"
+                  onClick={handleRemoveImage}
+                  disabled={isUpdating}
+                  aria-label="Remove post image"
+                  className="absolute right-2 top-2 flex items-center gap-1.5 rounded-lg bg-red-600 px-3 py-2 text-xs font-semibold text-white shadow-lg transition hover:bg-red-700 disabled:opacity-50"
+                >
+                  <X size={14} />
+                  Remove
+                </button>
+
+                {imagePreview && (
+                  <span className="absolute bottom-2 left-2 rounded-md bg-blue-600 px-2.5 py-1 text-xs font-semibold text-white shadow">
+                    New image preview
+                  </span>
+                )}
+              </div>
+            )}
+
+            {!imagePreview && removeExistingImage && (
+              <div className="mb-3 flex flex-col items-center justify-center rounded-xl border border-dashed border-slate-300 bg-slate-50 px-4 py-7 text-center dark:border-slate-700 dark:bg-slate-800/60">
+                <ImagePlus size={27} className="mb-2 text-slate-400" />
+                <p className="text-sm font-medium text-slate-600 dark:text-slate-300">
+                  Image removed
+                </p>
+                <p className="mt-1 text-xs text-slate-400">
+                  You can still choose another image.
+                </p>
+              </div>
+            )}
+
+            <label className="flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-sm font-semibold text-blue-700 transition hover:border-blue-300 hover:bg-blue-100 dark:border-blue-500/20 dark:bg-blue-500/10 dark:text-blue-400 dark:hover:bg-blue-500/20">
+              <ImagePlus size={17} />
+              {selectedImage
+                ? "Choose another image"
+                : displayedImage && !removeExistingImage
+                  ? "Replace image"
+                  : "Upload an image"}
+
+              <input
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                onChange={handleImageChange}
+                disabled={isUpdating}
+                className="hidden"
+              />
+            </label>
+
+            <p className="mt-2 text-center text-xs text-slate-400">
+              JPG, PNG or WEBP · Maximum 5 MB
             </p>
           </div>
-        )
-      )}
 
-      {/* Post Image */}
-      {postImage && (
-        <div className="bg-slate-100 dark:bg-slate-800">
-          <img
-            src={postImage}
-            alt="Post attachment"
-            className="max-h-[500px] w-full object-contain"
-          />
-        </div>
+          {/* Edit Error */}
+          {editError && (
+            <p className="mt-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2.5 text-xs font-medium text-red-600 dark:border-red-500/20 dark:bg-red-500/10 dark:text-red-400">
+              {editError}
+            </p>
+          )}
+
+          {/* Edit Actions */}
+          <div className="mt-4 flex flex-wrap justify-end gap-2">
+            <button
+              type="button"
+              onClick={handleCancelEditing}
+              disabled={isUpdating}
+              className="flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-600 transition hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
+            >
+              <X size={16} />
+              Cancel
+            </button>
+
+            <button
+              type="submit"
+              disabled={isUpdating}
+              className="flex items-center gap-2 rounded-xl bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {isUpdating ? (
+                <>
+                  <LoaderCircle size={16} className="animate-spin" />
+                  Saving...
+                </>
+              ) : (
+                <>
+                  <Check size={16} />
+                  Save changes
+                </>
+              )}
+            </button>
+          </div>
+        </form>
+      ) : (
+        <>
+          {/* Post Text */}
+          {displayedContent && (
+            <div className="px-4 pb-4 sm:px-5">
+              <p className="whitespace-pre-wrap break-words text-sm leading-7 text-slate-700 dark:text-slate-300">
+                {displayedContent}
+              </p>
+            </div>
+          )}
+
+          {/* Post Image */}
+          {displayedImage && (
+            <div className="overflow-hidden border-y border-slate-100 bg-slate-50 dark:border-slate-800 dark:bg-slate-950">
+              <img
+                src={displayedImage}
+                alt="Post attachment"
+                className="max-h-[520px] w-full object-contain"
+                loading="lazy"
+              />
+            </div>
+          )}
+        </>
       )}
 
       {/* Engagement Counts */}
       <div className="flex items-center justify-between px-4 py-3 text-xs text-slate-500 dark:text-slate-400 sm:px-5">
-        <span>{likesCount} likes</span>
+        <div className="flex items-center gap-2">
+          <span className="flex items-center gap-1.5">
+            <Heart size={13} className="text-red-500" />
+            {likesCount} {likesCount === 1 ? "like" : "likes"}
+          </span>
+        </div>
 
-        <span>{commentsCount} comments</span>
+        <button
+          type="button"
+          onClick={() => setIsCommentsOpen((current) => !current)}
+          className="transition hover:text-blue-600 dark:hover:text-blue-400"
+        >
+          {commentsCount} {commentsCount === 1 ? "comment" : "comments"}
+        </button>
       </div>
 
       {/* Post Actions */}
-      <div className="mx-4 flex items-center justify-between border-t border-slate-100 py-2 dark:border-slate-800 sm:mx-5">
+      <div className="mx-4 flex items-center justify-between gap-1 border-t border-slate-100 py-2 dark:border-slate-800 sm:mx-5">
         {/* Like */}
         <button
           type="button"
           onClick={handleLike}
           disabled={isLiking}
-          className={`flex flex-1 items-center justify-center gap-2 rounded-lg py-3 text-sm font-medium transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-60 dark:hover:bg-slate-800 ${
+          className={`flex flex-1 items-center justify-center gap-2 rounded-xl py-3 text-sm font-semibold transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-60 dark:hover:bg-slate-800 ${
             isLiked ? "text-red-500" : "text-slate-600 dark:text-slate-300"
           }`}
         >
-          <Heart size={19} fill={isLiked ? "currentColor" : "none"} />
-
-          {isLiking ? "Please wait..." : "Like"}
+          <Heart size={18} fill={isLiked ? "currentColor" : "none"} />
+          <span>{isLiking ? "Please wait..." : "Like"}</span>
         </button>
 
         {/* Comment */}
@@ -395,13 +586,13 @@ function PostCard({ post, onPostDeleted }) {
           type="button"
           onClick={() => setIsCommentsOpen((current) => !current)}
           aria-expanded={isCommentsOpen}
-          className={`flex flex-1 items-center justify-center gap-2 rounded-lg py-3 text-sm font-medium transition hover:bg-slate-50 dark:hover:bg-slate-800 ${
+          className={`flex flex-1 items-center justify-center gap-2 rounded-xl py-3 text-sm font-semibold transition hover:bg-slate-50 dark:hover:bg-slate-800 ${
             isCommentsOpen
               ? "text-blue-600 dark:text-blue-400"
               : "text-slate-600 dark:text-slate-300"
           }`}
         >
-          <MessageCircle size={19} />
+          <MessageCircle size={18} />
           Comment
         </button>
 
@@ -409,9 +600,9 @@ function PostCard({ post, onPostDeleted }) {
         <button
           type="button"
           onClick={handleShare}
-          className="flex flex-1 items-center justify-center gap-2 rounded-lg py-3 text-sm font-medium text-slate-600 transition hover:bg-slate-50 dark:text-slate-300 dark:hover:bg-slate-800"
+          className="flex flex-1 items-center justify-center gap-2 rounded-xl py-3 text-sm font-semibold text-slate-600 transition hover:bg-slate-50 dark:text-slate-300 dark:hover:bg-slate-800"
         >
-          <Share2 size={19} />
+          <Share2 size={18} />
           Share
         </button>
 
@@ -420,32 +611,43 @@ function PostCard({ post, onPostDeleted }) {
           type="button"
           onClick={() => setIsSaved((current) => !current)}
           aria-label={isSaved ? "Remove bookmark" : "Save post"}
-          className={`hidden rounded-lg p-3 transition hover:bg-slate-50 dark:hover:bg-slate-800 sm:block ${
-            isSaved ? "text-blue-600" : "text-slate-500 dark:text-slate-400"
+          className={`hidden rounded-xl p-3 transition hover:bg-slate-50 dark:hover:bg-slate-800 sm:block ${
+            isSaved
+              ? "text-blue-600 dark:text-blue-400"
+              : "text-slate-500 dark:text-slate-400"
           }`}
         >
-          <Bookmark size={19} fill={isSaved ? "currentColor" : "none"} />
+          <Bookmark size={18} fill={isSaved ? "currentColor" : "none"} />
         </button>
       </div>
 
-      {/* Errors */}
+      {/* Error Messages */}
       {likeError && (
-        <p className="px-5 pb-3 text-xs text-red-500">{likeError}</p>
+        <p className="mx-5 mb-3 rounded-lg bg-red-50 px-3 py-2 text-xs text-red-600 dark:bg-red-500/10 dark:text-red-400">
+          {likeError}
+        </p>
       )}
 
       {editError && !isEditing && (
-        <p className="px-5 pb-3 text-xs text-red-500">{editError}</p>
+        <p className="mx-5 mb-3 rounded-lg bg-red-50 px-3 py-2 text-xs text-red-600 dark:bg-red-500/10 dark:text-red-400">
+          {editError}
+        </p>
       )}
 
       {deleteError && (
-        <p className="px-5 pb-3 text-xs text-red-500">{deleteError}</p>
+        <p className="mx-5 mb-3 rounded-lg bg-red-50 px-3 py-2 text-xs text-red-600 dark:bg-red-500/10 dark:text-red-400">
+          {deleteError}
+        </p>
       )}
 
       {isDeleting && (
-        <p className="px-5 pb-3 text-xs text-slate-500">Deleting post...</p>
+        <p className="mx-5 mb-3 flex items-center gap-2 text-xs text-slate-500">
+          <LoaderCircle size={14} className="animate-spin" />
+          Deleting post...
+        </p>
       )}
 
-      {/* Comments Section */}
+      {/* Comments */}
       <CommentsSection
         postId={post._id}
         isOpen={isCommentsOpen}
