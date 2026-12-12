@@ -4,9 +4,9 @@ import {
   Home,
   Compass,
   UserRound,
-  Bell,
   Settings,
   Users,
+  Bell,
   Bookmark,
   Plus,
   ChevronRight,
@@ -33,11 +33,6 @@ const menuItems = [
     icon: UserRound,
   },
   {
-    name: "Notifications",
-    path: "/notifications",
-    icon: Bell,
-  },
-  {
     name: "Friends",
     path: "/friends",
     icon: Users,
@@ -54,7 +49,7 @@ const menuItems = [
   },
 ];
 
-function Sidebar() {
+function Sidebar({ onOpenNotifications }) {
   const { user } = useAuth();
 
   const displayName = user?.fullName || user?.username || "Connectly User";
@@ -173,7 +168,6 @@ function Sidebar() {
                         strokeWidth={isActive ? 2.5 : 2}
                         className="shrink-0"
                       />
-
                       <span className="flex-1">{item.name}</span>
 
                       {isActive && (
@@ -184,6 +178,15 @@ function Sidebar() {
                 </NavLink>
               );
             })}
+
+            <button
+              type="button"
+              onClick={onOpenNotifications}
+              className="group flex w-full items-center gap-3 rounded-xl px-3.5 py-3 text-left text-sm font-semibold text-slate-500 transition-all duration-200 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
+            >
+              <Bell size={19} className="shrink-0" />
+              <span className="flex-1">Notifications</span>
+            </button>
           </nav>
         </div>
 

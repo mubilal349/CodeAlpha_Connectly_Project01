@@ -124,3 +124,24 @@ export const markAllNotificationsAsRead = async (req, res) => {
     });
   }
 };
+
+export const getUnreadNotificationCount = async (req, res) => {
+  try {
+    const unreadCount = await Notification.countDocuments({
+      recipient: req.user._id,
+      isRead: false,
+    });
+
+    return res.status(200).json({
+      success: true,
+      unreadCount,
+    });
+  } catch (error) {
+    console.error("Get Unread Notification Count Error:", error.message);
+
+    return res.status(500).json({
+      success: false,
+      message: "Server error while fetching unread notification count.",
+    });
+  }
+};

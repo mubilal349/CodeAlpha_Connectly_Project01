@@ -2,6 +2,7 @@ import express from "express";
 
 import {
   getNotifications,
+  getUnreadNotificationCount,
   markNotificationAsRead,
   markAllNotificationsAsRead,
 } from "../controllers/notificationController.js";
@@ -12,6 +13,9 @@ const router = express.Router();
 
 // Get logged-in user's notifications
 router.get("/", protect, getNotifications);
+
+// Get unread notification count
+router.get("/unread-count", protect, getUnreadNotificationCount);
 
 // Mark all notifications as read
 router.patch("/read-all", protect, markAllNotificationsAsRead);
