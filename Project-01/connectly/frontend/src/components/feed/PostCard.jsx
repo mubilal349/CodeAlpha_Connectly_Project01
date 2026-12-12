@@ -31,7 +31,7 @@ import { savePost, unsavePost } from "../../services/savedPostService";
 
 import CommentsSection from "./CommentsSection";
 
-function PostCard({ post, onPostDeleted }) {
+function PostCard({ post, onPostDeleted, onPostUnsaved }) {
   const { user } = useAuth();
   const imageInputRef = useRef(null);
 
@@ -154,6 +154,7 @@ function PostCard({ post, onPostDeleted }) {
       if (isSaved) {
         await unsavePost(post._id);
         setIsSaved(false);
+        onPostUnsaved?.(post._id);
       } else {
         await savePost(post._id);
         setIsSaved(true);
