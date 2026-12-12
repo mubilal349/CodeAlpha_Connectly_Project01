@@ -1,32 +1,34 @@
-import axios from "axios";
-
-const API_URL = "http://127.0.0.1:5001/api/posts";
-
-// Get authentication token
-const getAuthConfig = () => {
-  const token = localStorage.getItem("connectly_token");
-
-  return {
-    headers: {
-      Authorization: `Bearer ${token}`,
-    },
-  };
-};
+import api from "./api";
 
 // Get all posts
 export const getAllPosts = async () => {
-  const response = await axios.get(API_URL);
-  return response.data;
+  try {
+    const response = await api.get("/posts");
+    return response.data;
+  } catch (error) {
+    throw new Error(
+      error.response?.data?.message ||
+        error.message ||
+        "Unable to retrieve posts.",
+    );
+  }
 };
 
 // Get a single post
 export const getPostById = async (postId) => {
-  const response = await axios.get(`${API_URL}/${postId}`);
-  return response.data;
+  try {
+    const response = await api.get(`/posts/${postId}`);
+    return response.data;
+  } catch (error) {
+    throw new Error(
+      error.response?.data?.message ||
+        error.message ||
+        "Unable to retrieve this post.",
+    );
+  }
 };
 
 // Create a post
-
 export const createPost = async (postData) => {
   try {
     const formData = new FormData();
@@ -37,8 +39,7 @@ export const createPost = async (postData) => {
       formData.append("image", postData.image);
     }
 
-    const response = await axios.post(API_URL, formData, getAuthConfig());
-
+    const response = await api.post("/posts", formData);
     return response.data;
   } catch (error) {
     throw new Error(
@@ -48,8 +49,6 @@ export const createPost = async (postData) => {
     );
   }
 };
-
-// Update a post
 
 // Update a post
 export const updatePost = async (postId, postData) => {
@@ -68,12 +67,7 @@ export const updatePost = async (postId, postData) => {
       formData.append("removeImage", "true");
     }
 
-    const response = await axios.put(
-      `${API_URL}/${postId}`,
-      formData,
-      getAuthConfig(),
-    );
-
+    const response = await api.put(`/posts/${postId}`, formData);
     return response.data;
   } catch (error) {
     throw new Error(
@@ -86,28 +80,42 @@ export const updatePost = async (postId, postData) => {
 
 // Delete a post
 export const deletePost = async (postId) => {
-  const response = await axios.delete(`${API_URL}/${postId}`, getAuthConfig());
-
-  return response.data;
+  try {
+    const response = await api.delete(`/posts/${postId}`);
+    return response.data;
+  } catch (error) {
+    throw new Error(
+      error.response?.data?.message ||
+        error.message ||
+        "Unable to delete post.",
+    );
+  }
 };
 
 // Like a post
 export const likePost = async (postId) => {
-  const response = await axios.post(
-    `${API_URL}/${postId}/like`,
-    {},
-    getAuthConfig(),
-  );
-
-  return response.data;
+  try {
+    const response = await api.post(`/posts/${postId}/like`);
+    return response.data;
+  } catch (error) {
+    throw new Error(
+      error.response?.data?.message ||
+        error.message ||
+        "Unable to like this post.",
+    );
+  }
 };
 
 // Unlike a post
 export const unlikePost = async (postId) => {
-  const response = await axios.delete(
-    `${API_URL}/${postId}/like`,
-    getAuthConfig(),
-  );
-
-  return response.data;
+  try {
+    const response = await api.delete(`/posts/${postId}/like`);
+    return response.data;
+  } catch (error) {
+    throw new Error(
+      error.response?.data?.message ||
+        error.message ||
+        "Unable to unlike this post.",
+    );
+  }
 };

@@ -130,7 +130,7 @@ function NotificationsModal({ onClose, onUnreadCountChange }) {
     }
 
     if (notification.post?._id) {
-      navigate(`/post/${notification.post._id}`);
+      navigate(`/posts/${notification.post._id}`);
     }
   };
 

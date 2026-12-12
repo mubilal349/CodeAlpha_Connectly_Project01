@@ -1,22 +1,9 @@
-import axios from "axios";
-
-const API_URL = "http://127.0.0.1:5001/api/comments";
-
-// Authentication configuration
-const getAuthConfig = () => {
-  const token = localStorage.getItem("connectly_token");
-
-  return {
-    headers: {
-      Authorization: `Bearer ${token}`,
-    },
-  };
-};
+import api from "./api";
 
 // Get comments for a post
 export const getCommentsByPost = async (postId) => {
   try {
-    const response = await axios.get(`${API_URL}/${postId}`);
+    const response = await api.get(`/comments/${postId}`);
     return response.data;
   } catch (error) {
     throw new Error(
@@ -30,11 +17,9 @@ export const getCommentsByPost = async (postId) => {
 // Create a comment
 export const createComment = async (postId, content) => {
   try {
-    const response = await axios.post(
-      `${API_URL}/${postId}`,
-      { content },
-      getAuthConfig(),
-    );
+    const response = await api.post(`/comments/${postId}`, {
+      content,
+    });
 
     return response.data;
   } catch (error) {
@@ -49,11 +34,9 @@ export const createComment = async (postId, content) => {
 // Update a comment
 export const updateComment = async (commentId, content) => {
   try {
-    const response = await axios.put(
-      `${API_URL}/edit/${commentId}`,
-      { content },
-      getAuthConfig(),
-    );
+    const response = await api.put(`/comments/edit/${commentId}`, {
+      content,
+    });
 
     return response.data;
   } catch (error) {
@@ -68,11 +51,7 @@ export const updateComment = async (commentId, content) => {
 // Delete a comment
 export const deleteComment = async (commentId) => {
   try {
-    const response = await axios.delete(
-      `${API_URL}/${commentId}`,
-      getAuthConfig(),
-    );
-
+    const response = await api.delete(`/comments/${commentId}`);
     return response.data;
   } catch (error) {
     throw new Error(
