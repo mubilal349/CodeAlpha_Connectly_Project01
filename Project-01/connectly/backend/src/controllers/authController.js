@@ -151,3 +151,82 @@ export const loginUser = async (req, res) => {
     });
   }
 };
+
+// Change authenticated user's password
+export const changePassword = async (req, res) => {
+  try {
+    const { currentPassword, newPassword, confirmPassword } = req.body;
+
+    // Validate required fields
+    if (!currentPassword || !newPassword || !confirmPassword) {
+      return res.status(400).json({
+        success: false,
+        message: "All password fields are required.",
+      });
+    }
+
+    // Validate new password length
+    if (newPassword.length < 8) {
+      return res.status(400).json({
+        success: false,
+        message: "New password must contain at least 8 characters.",
+      });
+    }
+
+    // Confirm new password
+    if (newPassword !== confirmPassword) {
+      return res.status(400).json({
+        success: false,
+        message: "New password and confirmation do not match.",
+      });
+    }
+
+    // Find authenticated user and retrieve password hash
+    const user = await User.findById(req.user._id).select("+password");
+
+    if (!user) {
+      return res.status(404).json({
+        success: false,
+        message: "User not found.",
+      });
+    }
+
+    // Verify current password
+    const isCurrentPasswordCorrect =
+      await user.comparePassword(currentPassword);
+
+    if (!isCurrentPasswordCorrect) {
+      return res.status(401).json({
+        success: false,
+        message: "Your current password is incorrect.",
+      });
+    }
+
+    // Prevent using the same password again
+    const isSamePassword = await user.comparePassword(newPassword);
+
+    if (isSamePassword) {
+      return res.status(400).json({
+        success: false,
+        message:
+          "Your new password must be different from your current password.",
+      });
+    }
+
+    // Mongoose pre-save middleware will hash the new password
+    user.password = newPassword;
+    await user.save();
+
+    return res.status(200).json({
+      success: true,
+      message: "Password changed successfully!",
+    });
+  } catch (error) {
+    console.error("Change Password Error:", error.message);
+
+    return res.status(500).json({
+      success: false,
+      message: "Server error while changing password.",
+    });
+  }
+};
