@@ -91,21 +91,17 @@ function Navbar({ onOpenNotifications }) {
   return (
     <>
       <header className="sticky top-0 z-50 border-b border-slate-200/80 bg-white/90 backdrop-blur-xl dark:border-slate-800 dark:bg-[#0b1120]/90">
-        <div className="mx-auto flex h-[72px] max-w-[1440px] items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
+        <div className="mx-auto flex min-h-[100px] max-w-[1440px] items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
           {/* Brand */}
-          <Link to="/feed" className="flex shrink-0 items-center gap-2.5">
-            <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-gradient-to-br from-blue-500 to-blue-700 text-xl font-extrabold text-white shadow-lg shadow-blue-600/20">
-              C
-            </div>
-
-            <div className="hidden sm:block">
-              <span className="text-xl font-extrabold tracking-tight text-slate-900 dark:text-white">
-                Connectly
-              </span>
-              <p className="-mt-1 text-[10px] font-medium tracking-wider text-slate-400">
-                CONNECT. SHARE. GROW.
-              </p>
-            </div>
+          <Link
+            to="/feed"
+            className="flex shrink-0 flex-col items-center justify-center gap-1"
+          >
+            <img
+              src="/images/connectly-logo-universal.png"
+              alt="Connectly"
+              className="h-8 w-auto object-contain"
+            />
           </Link>
 
           {/* Desktop Search */}
