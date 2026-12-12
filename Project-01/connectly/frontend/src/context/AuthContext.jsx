@@ -77,17 +77,20 @@ export function AuthProvider({ children }) {
   };
 
   // Refresh current user information
+
   const refreshUser = async () => {
     const response = await getCurrentUser();
 
-    if (!response.user) {
+    if (!response?.user) {
       throw new Error("Unable to retrieve user information.");
     }
 
-    setUser(response.user);
-    saveAuth(getToken(), response.user);
+    const updatedUser = response.user;
 
-    return response.user;
+    setUser(updatedUser);
+    saveAuth(getToken(), updatedUser);
+
+    return updatedUser;
   };
 
   const value = {

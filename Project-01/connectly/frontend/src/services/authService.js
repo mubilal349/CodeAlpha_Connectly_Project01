@@ -1,12 +1,9 @@
-import axios from "axios";
-import { getToken } from "../utils/auth";
-
-const API_URL = "http://127.0.0.1:5001/api/auth";
+import api from "./api";
 
 // Register a new user
 export const registerUser = async (userData) => {
   try {
-    const response = await axios.post(`${API_URL}/register`, userData);
+    const response = await api.post("/auth/register", userData);
     return response.data;
   } catch (error) {
     throw new Error(
@@ -20,7 +17,7 @@ export const registerUser = async (userData) => {
 // Login an existing user
 export const loginUser = async (credentials) => {
   try {
-    const response = await axios.post(`${API_URL}/login`, credentials);
+    const response = await api.post("/auth/login", credentials);
     return response.data;
   } catch (error) {
     throw new Error(
@@ -34,14 +31,7 @@ export const loginUser = async (credentials) => {
 // Get the currently authenticated user
 export const getCurrentUser = async () => {
   try {
-    const token = getToken();
-
-    const response = await axios.get(`${API_URL}/me`, {
-      headers: {
-        Authorization: `Bearer ${token}`,
-      },
-    });
-
+    const response = await api.get("/auth/me");
     return response.data;
   } catch (error) {
     throw new Error(
