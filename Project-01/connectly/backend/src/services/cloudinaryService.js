@@ -1,21 +1,32 @@
 import cloudinary from "../config/cloudinary.js";
 
-const uploadToCloudinary = (fileBuffer, folder = "connectly/avatars") => {
+const uploadToCloudinary = (
+  fileBuffer,
+  folder = "connectly/avatars",
+  options = {},
+) => {
   return new Promise((resolve, reject) => {
     const isPostImage = folder === "connectly/posts";
 
+    const resourceType = options.resourceType || "image";
+
     const uploadOptions = {
       folder,
-      resource_type: "image",
+      resource_type: resourceType,
     };
 
-    // Keep the existing avatar transformation.
-    // Temporarily upload post images without transformations.
-    if (!isPostImage) {
+    // Preserve existing avatar transformations.
+    // Post images remain uploaded without transformations.
+    if (resourceType === "image" && !isPostImage) {
       uploadOptions.transformation = [
         { width: 500, height: 500, crop: "fill", gravity: "face" },
         { quality: "auto", fetch_format: "auto" },
       ];
+    }
+
+    // Raw files need a filename with its extension.
+    if (resourceType === "raw" && options.publicId) {
+      uploadOptions.public_id = options.publicId;
     }
 
     const uploadStream = cloudinary.uploader.upload_stream(
@@ -29,6 +40,9 @@ const uploadToCloudinary = (fileBuffer, folder = "connectly/avatars") => {
         resolve({
           url: result.secure_url,
           publicId: result.public_id,
+          resourceType: result.resource_type,
+          format: result.format || "",
+          bytes: result.bytes,
         });
       },
     );

@@ -34,6 +34,7 @@ export const getMessages = async (conversationId, page = 1, limit = 30) => {
     const response = await api.get(`/messages/${conversationId}`, {
       params: { page, limit },
     });
+
     return response.data;
   } catch (error) {
     throw new Error(
@@ -44,10 +45,41 @@ export const getMessages = async (conversationId, page = 1, limit = 30) => {
   }
 };
 
-// Send a message
-export const sendMessage = async (conversationId, content) => {
+// Send a text message or a message with attachments
+export const sendMessage = async (
+  conversationId,
+  content = "",
+  attachments = [],
+) => {
   try {
-    const response = await api.post(`/messages/${conversationId}`, { content });
+    const hasAttachments = attachments.length > 0;
+
+    let payload;
+
+    if (hasAttachments) {
+      payload = new FormData();
+
+      payload.append("content", content);
+
+      attachments.forEach((file) => {
+        payload.append("attachments", file);
+      });
+    } else {
+      payload = { content };
+    }
+
+    const response = await api.post(
+      `/messages/${conversationId}`,
+      payload,
+      hasAttachments
+        ? {
+            headers: {
+              "Content-Type": "multipart/form-data",
+            },
+          }
+        : {},
+    );
+
     return response.data;
   } catch (error) {
     throw new Error(

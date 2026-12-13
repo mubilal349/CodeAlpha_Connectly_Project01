@@ -4,6 +4,7 @@ import User from "../models/User.js";
 import Conversation from "../models/Conversation.js";
 import Message from "../models/Message.js";
 import { getIO } from "../config/socket.js";
+import uploadToCloudinary from "../services/cloudinaryService.js";
 
 // Get all conversations belonging to the logged-in user
 export const getConversations = async (req, res) => {
@@ -65,15 +66,12 @@ export const createOrGetConversation = async (req, res) => {
       });
     }
 
-    // Check whether a conversation already exists.
-    // Existing conversations remain accessible after unfollowing.
     let conversation = await Conversation.findOne({
       participants: { $all: [currentUserId, targetUser._id] },
       $expr: { $eq: [{ $size: "$participants" }, 2] },
     });
 
     if (!conversation) {
-      // At least one user must follow the other.
       const hasFollowRelationship = await User.exists({
         $or: [
           { _id: currentUserId, following: targetUser._id },
@@ -99,7 +97,6 @@ export const createOrGetConversation = async (req, res) => {
           participantKey,
         });
       } catch (error) {
-        // Handle simultaneous requests creating the same conversation.
         if (error.code !== 11000) throw error;
 
         conversation = await Conversation.findOne({
@@ -201,33 +198,37 @@ export const getMessages = async (req, res) => {
   }
 };
 
-// Send a message
+// Send a message containing text, attachments, or both
 export const sendMessage = async (req, res) => {
+  const uploadedAttachments = [];
+
   try {
     const { conversationId } = req.params;
-    const { content } = req.body;
     const currentUserId = req.user._id;
+
+    const content =
+      typeof req.body.content === "string" ? req.body.content.trim() : "";
+
+    const files = req.files || [];
+
+    if (content.length > 5000) {
+      return res.status(400).json({
+        success: false,
+        message: "Message cannot exceed 5000 characters.",
+      });
+    }
+
+    if (!content && files.length === 0) {
+      return res.status(400).json({
+        success: false,
+        message: "A message must contain text or an attachment.",
+      });
+    }
 
     if (!mongoose.Types.ObjectId.isValid(conversationId)) {
       return res.status(400).json({
         success: false,
         message: "Invalid conversation ID.",
-      });
-    }
-
-    if (typeof content !== "string" || !content.trim()) {
-      return res.status(400).json({
-        success: false,
-        message: "Message content is required.",
-      });
-    }
-
-    const trimmedContent = content.trim();
-
-    if (trimmedContent.length > 5000) {
-      return res.status(400).json({
-        success: false,
-        message: "Message cannot exceed 5000 characters.",
       });
     }
 
@@ -251,11 +252,47 @@ export const sendMessage = async (req, res) => {
       });
     }
 
-    // Save message first.
+    // Upload attachments to Cloudinary.
+    for (const file of files) {
+      const isImage = file.mimetype.startsWith("image/");
+      const resourceType = isImage ? "image" : "raw";
+
+      const extension = file.originalname.includes(".")
+        ? file.originalname.split(".").pop().toLowerCase()
+        : "";
+
+      const safeFileName = `chat_${Date.now()}_${Math.random()
+        .toString(36)
+        .slice(2)}${extension ? `.${extension}` : ""}`;
+
+      const uploadedFile = await uploadToCloudinary(
+        file.buffer,
+        "connectly/messages",
+        {
+          resourceType,
+          publicId: resourceType === "raw" ? safeFileName : undefined,
+        },
+      );
+
+      const attachment = {
+        type: isImage ? "image" : "file",
+        url: uploadedFile.url,
+        publicId: uploadedFile.publicId,
+        originalName: file.originalname,
+        mimeType: file.mimetype,
+        size: uploadedFile.bytes || file.size,
+        format: uploadedFile.format,
+      };
+
+      uploadedAttachments.push(attachment);
+    }
+
+    // Save message in MongoDB.
     const message = await Message.create({
       conversation: conversationId,
       sender: currentUserId,
-      content: trimmedContent,
+      content,
+      attachments: uploadedAttachments,
     });
 
     // Update conversation preview.
@@ -271,7 +308,6 @@ export const sendMessage = async (req, res) => {
     );
 
     // Deliver the persisted message to both participants.
-    // Socket failures must not break the successful REST response.
     try {
       const io = getIO();
 
@@ -291,7 +327,7 @@ export const sendMessage = async (req, res) => {
       data: populatedMessage,
     });
   } catch (error) {
-    console.error("Send Message Error:", error.message);
+    console.error("Send Message Error:", error);
 
     if (error.name === "ValidationError") {
       return res.status(400).json({
@@ -402,7 +438,6 @@ export const deleteMessage = async (req, res) => {
 
     await message.deleteOne();
 
-    // Refresh the conversation's latest message after deletion.
     const latestMessage = await Message.findOne({
       conversation: conversationId,
     }).sort({ createdAt: -1 });
