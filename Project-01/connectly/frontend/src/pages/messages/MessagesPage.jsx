@@ -372,11 +372,14 @@ function MessagesPage() {
     socket.on("message:updated", (updatedMessage) => {
       if (!updatedMessage?._id) return;
 
+      const updatedMessageId = String(updatedMessage._id);
       const conversationId = getId(updatedMessage.conversation);
+
+      console.log("Received updated message:", updatedMessage);
 
       setMessages((previous) =>
         previous.map((message) =>
-          message._id === updatedMessage._id
+          String(message._id) === updatedMessageId
             ? { ...message, ...updatedMessage }
             : message,
         ),
@@ -385,8 +388,8 @@ function MessagesPage() {
       if (conversationId) {
         setConversations((previous) =>
           previous.map((conversation) =>
-            conversation._id.toString() === conversationId &&
-            conversation.lastMessage?._id === updatedMessage._id
+            String(conversation._id) === conversationId &&
+            String(conversation.lastMessage?._id) === updatedMessageId
               ? { ...conversation, lastMessage: updatedMessage }
               : conversation,
           ),
@@ -818,15 +821,25 @@ function MessagesPage() {
       setChatError("");
 
       const response = await editMessage(messageId, content);
-      const updatedMessage = getResponseMessage(response);
+
+      const updatedMessage = response?.data?._id
+        ? response.data
+        : response?.data?.data?._id
+          ? response.data.data
+          : response?._id
+            ? response
+            : null;
 
       if (!updatedMessage?._id) {
+        console.error("Unexpected edit response:", response);
         throw new Error("The server did not return the updated message.");
       }
 
+      const updatedMessageId = String(updatedMessage._id);
+
       setMessages((previous) =>
         previous.map((message) =>
-          message._id === messageId
+          String(message._id) === updatedMessageId
             ? { ...message, ...updatedMessage }
             : message,
         ),
@@ -834,7 +847,7 @@ function MessagesPage() {
 
       setConversations((previous) =>
         previous.map((conversation) =>
-          conversation.lastMessage?._id === messageId
+          String(conversation.lastMessage?._id) === updatedMessageId
             ? { ...conversation, lastMessage: updatedMessage }
             : conversation,
         ),
@@ -843,6 +856,7 @@ function MessagesPage() {
       setEditingMessageId(null);
       setEditingContent("");
     } catch (err) {
+      console.error("Edit message error:", err);
       setChatError(err.message || "Unable to edit message.");
     } finally {
       setMessageActionLoading(false);
