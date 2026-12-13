@@ -55,6 +55,12 @@ const userSchema = new mongoose.Schema(
       default: "",
     },
 
+    // Account privacy
+    isPrivate: {
+      type: Boolean,
+      default: false,
+    },
+
     // Users who follow this account
     followers: [
       {
