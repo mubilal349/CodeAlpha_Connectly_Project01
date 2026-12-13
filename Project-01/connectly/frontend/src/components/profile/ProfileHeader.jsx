@@ -11,6 +11,7 @@ import {
   Sparkles,
   UserRound,
   Clock,
+  LockKeyhole,
 } from "lucide-react";
 
 function ProfileHeader({
@@ -188,9 +189,26 @@ function ProfileHeader({
             @{username}
           </p>
 
-          <p className="mt-4 max-w-2xl whitespace-pre-wrap break-words text-sm leading-7 text-slate-600 dark:text-slate-300">
-            {user.bio || "This user hasn't added a bio yet."}
-          </p>
+          {user.canViewPosts === false && !isOwnProfile ? (
+            <div className="mt-4 max-w-2xl">
+              <p className="text-sm font-medium text-slate-500 dark:text-slate-400">
+                Bio
+              </p>
+              <div className="mt-2 flex items-center gap-2">
+                <span className="text-sm tracking-widest text-slate-400 dark:text-slate-500">
+                  ____________________
+                </span>
+                <LockKeyhole size={14} className="text-slate-400" />
+              </div>
+              <p className="mt-1 text-xs text-slate-400 dark:text-slate-500">
+                Bio visible to approved followers only.
+              </p>
+            </div>
+          ) : (
+            <p className="mt-4 max-w-2xl whitespace-pre-wrap break-words text-sm leading-7 text-slate-600 dark:text-slate-300">
+              {user.bio || "This user hasn't added a bio yet."}
+            </p>
+          )}
 
           {/* Additional Information */}
           <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-3 text-xs font-medium text-slate-500 dark:text-slate-400">

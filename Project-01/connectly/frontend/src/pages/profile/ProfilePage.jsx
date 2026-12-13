@@ -717,9 +717,18 @@ function ProfilePage() {
             <div>
               <p className="text-xs font-medium text-slate-400">Bio</p>
 
-              <p className="mt-2 whitespace-pre-wrap text-sm leading-7 text-slate-600 dark:text-slate-300">
-                {profile.bio || "No bio added yet."}
-              </p>
+              {canViewPosts ? (
+                <p className="mt-2 whitespace-pre-wrap text-sm leading-7 text-slate-600 dark:text-slate-300">
+                  {profile.bio || "No bio added yet."}
+                </p>
+              ) : (
+                <div className="mt-2 flex items-center gap-2">
+                  <span className="text-sm tracking-widest text-slate-400 dark:text-slate-500">
+                    ____________________
+                  </span>
+                  <LockKeyhole size={14} className="text-slate-400" />
+                </div>
+              )}
             </div>
           </div>
         </div>
