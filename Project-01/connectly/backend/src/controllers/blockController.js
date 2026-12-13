@@ -2,6 +2,7 @@ import mongoose from "mongoose";
 
 import User from "../models/User.js";
 import FollowRequest from "../models/FollowRequest.js";
+import { emitToUser } from "../config/socket.js";
 
 // Block a user
 export const blockUser = async (req, res) => {
@@ -54,7 +55,7 @@ export const blockUser = async (req, res) => {
       },
     );
 
-    // Remove follower relationships in both directions
+    // Remove follower relationships and pending requests
     await Promise.all([
       User.updateOne(
         { _id: currentUserId },
@@ -76,7 +77,6 @@ export const blockUser = async (req, res) => {
         },
       ),
 
-      // Delete pending follow requests in both directions
       FollowRequest.deleteMany({
         status: "pending",
         $or: [
@@ -91,6 +91,15 @@ export const blockUser = async (req, res) => {
         ],
       }),
     ]);
+
+    // Notify both users in real time
+    emitToUser(currentUserId, "chat:blocked", {
+      userId: targetUser._id.toString(),
+    });
+
+    emitToUser(targetUser._id, "chat:blocked", {
+      userId: currentUserId.toString(),
+    });
 
     return res.status(200).json({
       success: true,
@@ -138,6 +147,15 @@ export const unblockUser = async (req, res) => {
         message: "This user is not in your blocked accounts.",
       });
     }
+
+    // Notify both users in real time
+    emitToUser(currentUserId, "chat:unblocked", {
+      userId: userId.toString(),
+    });
+
+    emitToUser(userId, "chat:unblocked", {
+      userId: currentUserId.toString(),
+    });
 
     return res.status(200).json({
       success: true,

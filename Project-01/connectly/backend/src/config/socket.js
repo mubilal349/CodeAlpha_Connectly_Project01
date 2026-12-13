@@ -81,3 +81,10 @@ export const getIO = () => {
 
   return io;
 };
+
+// Send a real-time event to a specific user's connected devices
+export const emitToUser = (userId, event, payload = {}) => {
+  if (!userId) return;
+
+  getIO().to(`user:${userId.toString()}`).emit(event, payload);
+};

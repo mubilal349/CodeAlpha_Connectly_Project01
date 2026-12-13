@@ -67,6 +67,7 @@ function getInitials(name = "Connectly User") {
 
 function getId(value) {
   if (!value) return "";
+
   return typeof value === "object"
     ? value._id?.toString() || ""
     : value.toString();
@@ -216,6 +217,7 @@ function MessagesPage() {
   const [following, setFollowing] = useState([]);
 
   const [selectedConversation, setSelectedConversation] = useState(null);
+  const [isChatBlocked, setIsChatBlocked] = useState(false);
 
   const [messages, setMessages] = useState([]);
   const [messageInput, setMessageInput] = useState("");
@@ -303,7 +305,7 @@ function MessagesPage() {
     fetchConversations();
   }, [fetchConversations]);
 
-  // Real-time messaging, edits, and deletions.
+  // Real-time messaging, edits, deletions, and block events.
   useEffect(() => {
     if (!currentUserId) return;
 
@@ -368,14 +370,11 @@ function MessagesPage() {
       }
     });
 
-    // Both participants receive this event after an edit or delete-for-everyone.
     socket.on("message:updated", (updatedMessage) => {
       if (!updatedMessage?._id) return;
 
       const updatedMessageId = String(updatedMessage._id);
       const conversationId = getId(updatedMessage.conversation);
-
-      console.log("Received updated message:", updatedMessage);
 
       setMessages((previous) =>
         previous.map((message) =>
@@ -397,7 +396,6 @@ function MessagesPage() {
       }
     });
 
-    // This event is sent only to the user who chose Delete for me.
     socket.on("message:deleted-for-me", (payload) => {
       if (!payload?.messageId) return;
 
@@ -412,10 +410,97 @@ function MessagesPage() {
       }
     });
 
+    // A participant has blocked the other user.
+    socket.on("chat:blocked", (payload) => {
+      if (!payload?.userId) return;
+
+      const activeConversation = selectedConversationRef.current;
+
+      const otherUser = activeConversation?.participants?.find(
+        (participant) => participant._id?.toString() !== currentUserId,
+      );
+
+      if (getId(otherUser) !== payload.userId.toString()) return;
+
+      setIsChatBlocked(true);
+      setMessageInput("");
+      setShowEmojiPicker(false);
+      setEditingMessageId(null);
+      setEditingContent("");
+      setOpenMessageMenuId(null);
+      setChatError("");
+
+      // Revoke any temporary attachment preview URLs.
+      setSelectedAttachments((previous) => {
+        previous.forEach((attachment) => {
+          if (attachment.previewUrl) {
+            URL.revokeObjectURL(attachment.previewUrl);
+            previewUrlsRef.current.delete(attachment.previewUrl);
+          }
+        });
+
+        return [];
+      });
+
+      if (fileInputRef.current) {
+        fileInputRef.current.value = "";
+      }
+
+      setConversations((previous) =>
+        previous.filter((conversation) => {
+          const otherParticipant = conversation.participants?.find(
+            (participant) => participant._id?.toString() !== currentUserId,
+          );
+
+          return getId(otherParticipant) !== payload.userId.toString();
+        }),
+      );
+    });
+
+    // An unblock event does not automatically guarantee access:
+    // the other participant may have independently blocked this user.
+    socket.on("chat:unblocked", async (payload) => {
+      if (!payload?.userId) return;
+
+      const activeConversation = selectedConversationRef.current;
+
+      const otherUser = activeConversation?.participants?.find(
+        (participant) => participant._id?.toString() !== currentUserId,
+      );
+
+      if (getId(otherUser) !== payload.userId.toString()) return;
+
+      try {
+        const response = await getMessages(activeConversation._id, 1, 30);
+
+        // Make sure the same conversation is still selected.
+        if (
+          selectedConversationRef.current?._id?.toString() !==
+          activeConversation._id.toString()
+        ) {
+          return;
+        }
+
+        setMessages(response.messages || []);
+        setIsChatBlocked(false);
+        setChatError("");
+
+        await fetchConversations();
+      } catch (err) {
+        setIsChatBlocked(true);
+        setChatError(
+          "This conversation is still unavailable because one of you has blocked the other.",
+        );
+      }
+    });
+
     return () => {
       socket.off("message:new");
       socket.off("message:updated");
       socket.off("message:deleted-for-me");
+      socket.off("chat:blocked");
+      socket.off("chat:unblocked");
+
       socket.disconnect();
 
       if (socketRef.current === socket) {
@@ -504,6 +589,7 @@ function MessagesPage() {
       clearSelectedAttachments();
 
       setSelectedConversation(conversation);
+      setIsChatBlocked(false);
       setShowPeople(false);
       setMobileChatOpen(true);
       setMessages([]);
@@ -519,6 +605,7 @@ function MessagesPage() {
         setMessagesLoading(true);
 
         const response = await getMessages(conversation._id, 1, 30);
+
         setMessages(response.messages || []);
 
         try {
@@ -529,7 +616,14 @@ function MessagesPage() {
 
         await fetchConversations();
       } catch (err) {
-        setChatError(err.message || "Unable to load messages.");
+        if (err.response?.status === 403) {
+          setIsChatBlocked(true);
+          setChatError(
+            "This conversation is unavailable because one of you has blocked the other.",
+          );
+        } else {
+          setChatError(err.message || "Unable to load messages.");
+        }
       } finally {
         setMessagesLoading(false);
       }
@@ -543,6 +637,7 @@ function MessagesPage() {
     setShowPeople(true);
     setMobileChatOpen(false);
     setSelectedConversation(null);
+    setIsChatBlocked(false);
     setSearchQuery("");
     setActionError("");
     setChatError("");
@@ -586,6 +681,8 @@ function MessagesPage() {
   };
 
   const handleEmojiSelect = (emojiData) => {
+    if (isChatBlocked) return;
+
     const emoji = emojiData.emoji;
     const textarea = inputRef.current;
 
@@ -647,6 +744,11 @@ function MessagesPage() {
   }, [showEmojiPicker]);
 
   const handleAttachmentSelection = (event) => {
+    if (isChatBlocked) {
+      event.target.value = "";
+      return;
+    }
+
     const files = Array.from(event.target.files || []);
     if (!files.length) return;
 
@@ -723,7 +825,12 @@ function MessagesPage() {
     const content = messageInput.trim();
     const files = selectedAttachments.map((attachment) => attachment.file);
 
-    if ((!content && files.length === 0) || !selectedConversation || sending) {
+    if (
+      (!content && files.length === 0) ||
+      !selectedConversation ||
+      sending ||
+      isChatBlocked
+    ) {
       return;
     }
 
@@ -775,7 +882,14 @@ function MessagesPage() {
 
       cursorPositionRef.current = { start: 0, end: 0 };
     } catch (err) {
-      setChatError(err.message || "Unable to send message.");
+      if (err.response?.status === 403) {
+        setIsChatBlocked(true);
+        setChatError(
+          "This conversation is unavailable because one of you has blocked the other.",
+        );
+      } else {
+        setChatError(err.message || "Unable to send message.");
+      }
     } finally {
       setSending(false);
       inputRef.current?.focus();
@@ -785,6 +899,7 @@ function MessagesPage() {
   // Start editing one of your own messages.
   const handleStartEdit = (message) => {
     if (
+      isChatBlocked ||
       getId(message.sender) !== currentUserId ||
       message.isDeletedForEveryone
     ) {
@@ -804,6 +919,8 @@ function MessagesPage() {
 
   // Save an edited message.
   const handleSaveEdit = async (messageId) => {
+    if (isChatBlocked) return;
+
     const content = editingContent.trim();
 
     if (!content) {
@@ -856,8 +973,12 @@ function MessagesPage() {
       setEditingMessageId(null);
       setEditingContent("");
     } catch (err) {
-      console.error("Edit message error:", err);
-      setChatError(err.message || "Unable to edit message.");
+      if (err.response?.status === 403) {
+        setIsChatBlocked(true);
+        setChatError("This conversation is no longer available.");
+      } else {
+        setChatError(err.message || "Unable to edit message.");
+      }
     } finally {
       setMessageActionLoading(false);
     }
@@ -865,6 +986,8 @@ function MessagesPage() {
 
   // Hide a message only from the current user's chat.
   const handleDeleteForMe = async (message) => {
+    if (isChatBlocked) return;
+
     const confirmed = window.confirm(
       "Delete this message from your chat? The other participant will still be able to see it.",
     );
@@ -892,7 +1015,7 @@ function MessagesPage() {
 
   // Remove a message for both participants.
   const handleDeleteForEveryone = async (message) => {
-    if (getId(message.sender) !== currentUserId) return;
+    if (isChatBlocked || getId(message.sender) !== currentUserId) return;
 
     const confirmed = window.confirm(
       "Delete this message for everyone? Both participants will see that the message was deleted.",
@@ -1189,6 +1312,7 @@ function MessagesPage() {
                   if (!otherUser) return null;
 
                   const active = selectedConversation?._id === conversation._id;
+
                   const lastMessage = conversation.lastMessage;
 
                   const lastMessageText = lastMessage?.isDeletedForEveryone
@@ -1271,6 +1395,22 @@ function MessagesPage() {
 
               {/* Independently Scrollable Messages */}
               <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain bg-slate-50/70 px-4 py-5 dark:bg-slate-950/30 sm:px-6">
+                {isChatBlocked && (
+                  <div className="mb-5 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-center dark:border-red-900/50 dark:bg-red-500/10">
+                    <AlertCircle
+                      size={22}
+                      className="mx-auto mb-2 text-red-500"
+                    />
+                    <p className="font-semibold text-red-700 dark:text-red-400">
+                      Messaging is unavailable
+                    </p>
+                    <p className="mt-1 text-xs text-red-600/80 dark:text-red-400/80">
+                      You cannot exchange messages because one of you has
+                      blocked the other.
+                    </p>
+                  </div>
+                )}
+
                 {messagesLoading && (
                   <div className="flex flex-1 items-center justify-center">
                     <LoaderCircle
@@ -1280,7 +1420,7 @@ function MessagesPage() {
                   </div>
                 )}
 
-                {!messagesLoading && chatError && (
+                {!messagesLoading && chatError && !isChatBlocked && (
                   <div className="m-auto text-center">
                     <AlertCircle
                       size={30}
@@ -1297,24 +1437,27 @@ function MessagesPage() {
                   </div>
                 )}
 
-                {!messagesLoading && !chatError && messages.length === 0 && (
-                  <div className="m-auto text-center">
-                    <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-2xl bg-blue-100 text-blue-600 dark:bg-blue-500/15 dark:text-blue-400">
-                      <MessageCircle size={30} />
-                    </div>
-                    <h3 className="font-bold text-slate-800 dark:text-white">
-                      Say hello!
-                    </h3>
-                    <p className="mt-2 text-sm text-slate-500 dark:text-slate-400">
-                      Send your first message to{" "}
-                      {selectedOtherUser.fullName || selectedOtherUser.username}
-                      .
-                    </p>
-                  </div>
-                )}
-
                 {!messagesLoading &&
                   !chatError &&
+                  messages.length === 0 &&
+                  !isChatBlocked && (
+                    <div className="m-auto text-center">
+                      <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-2xl bg-blue-100 text-blue-600 dark:bg-blue-500/15 dark:text-blue-400">
+                        <MessageCircle size={30} />
+                      </div>
+                      <h3 className="font-bold text-slate-800 dark:text-white">
+                        Say hello!
+                      </h3>
+                      <p className="mt-2 text-sm text-slate-500 dark:text-slate-400">
+                        Send your first message to{" "}
+                        {selectedOtherUser.fullName ||
+                          selectedOtherUser.username}
+                        .
+                      </p>
+                    </div>
+                  )}
+
+                {!messagesLoading &&
                   messages.map((message) => {
                     const isOwnMessage =
                       getId(message.sender) === currentUserId;
@@ -1338,7 +1481,7 @@ function MessagesPage() {
                           }`}
                         >
                           {/* Message Actions */}
-                          {!isDeleted && !isEditing && (
+                          {!isDeleted && !isEditing && !isChatBlocked && (
                             <div className="mb-1 flex justify-end">
                               <button
                                 type="button"
@@ -1361,7 +1504,7 @@ function MessagesPage() {
                             </div>
                           )}
 
-                          {menuOpen && !isDeleted && (
+                          {menuOpen && !isDeleted && !isChatBlocked && (
                             <div
                               className={`absolute top-9 z-30 min-w-44 overflow-hidden rounded-xl border border-slate-200 bg-white py-1 shadow-xl dark:border-slate-700 dark:bg-slate-900 ${
                                 isOwnMessage ? "right-3" : "left-3"
@@ -1409,8 +1552,7 @@ function MessagesPage() {
                             <p className="py-1 text-sm italic text-slate-300">
                               This message was deleted.
                             </p>
-                          ) : isEditing ? (
-                            /* Inline Edit Form */
+                          ) : isEditing && !isChatBlocked ? (
                             <div className="min-w-[220px] space-y-2">
                               <textarea
                                 autoFocus
@@ -1504,203 +1646,219 @@ function MessagesPage() {
               </div>
 
               {/* Message Composer */}
-              <form
-                onSubmit={handleSendMessage}
-                className="relative z-10 shrink-0 border-t border-slate-200 bg-white p-3 dark:border-slate-800 dark:bg-slate-900 sm:p-4"
-              >
-                {showEmojiPicker && (
-                  <div
-                    ref={emojiPickerRef}
-                    className="absolute bottom-full left-3 z-50 mb-3 max-w-[calc(100vw-32px)]"
-                  >
-                    <EmojiPicker
-                      onEmojiClick={handleEmojiSelect}
-                      width="min(320px, calc(100vw - 32px))"
-                      height={400}
-                      searchDisabled={false}
-                      skinTonesDisabled={false}
-                      lazyLoadEmojis
-                      previewConfig={{ showPreview: false }}
-                      theme={isDarkMode ? "dark" : "light"}
-                    />
+              {isChatBlocked ? (
+                <div className="shrink-0 border-t border-red-200 bg-red-50 px-5 py-6 text-center dark:border-red-900/50 dark:bg-red-500/10">
+                  <div className="mx-auto mb-2 flex h-10 w-10 items-center justify-center rounded-full bg-red-100 text-red-600 dark:bg-red-500/15 dark:text-red-400">
+                    <AlertCircle size={21} />
                   </div>
-                )}
 
-                {/* Attachment Previews */}
-                {selectedAttachments.length > 0 && (
-                  <div className="mb-3 rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-700 dark:bg-slate-800/70">
-                    <div className="mb-2 flex items-center justify-between">
-                      <p className="text-xs font-semibold text-slate-700 dark:text-slate-200">
-                        Attachments ({selectedAttachments.length}/{MAX_FILES})
-                      </p>
+                  <p className="font-semibold text-red-700 dark:text-red-400">
+                    Messaging is unavailable
+                  </p>
 
-                      <button
-                        type="button"
-                        onClick={clearSelectedAttachments}
-                        disabled={sending}
-                        className="text-xs font-semibold text-red-500 hover:text-red-600 disabled:opacity-50"
-                      >
-                        Remove all
-                      </button>
+                  <p className="mt-1 text-xs text-red-600/80 dark:text-red-400/80">
+                    You cannot send messages in this conversation.
+                  </p>
+                </div>
+              ) : (
+                <form
+                  onSubmit={handleSendMessage}
+                  className="relative z-10 shrink-0 border-t border-slate-200 bg-white p-3 dark:border-slate-800 dark:bg-slate-900 sm:p-4"
+                >
+                  {showEmojiPicker && (
+                    <div
+                      ref={emojiPickerRef}
+                      className="absolute bottom-full left-3 z-50 mb-3 max-w-[calc(100vw-32px)]"
+                    >
+                      <EmojiPicker
+                        onEmojiClick={handleEmojiSelect}
+                        width="min(320px, calc(100vw - 32px))"
+                        height={400}
+                        searchDisabled={false}
+                        skinTonesDisabled={false}
+                        lazyLoadEmojis
+                        previewConfig={{ showPreview: false }}
+                        theme={isDarkMode ? "dark" : "light"}
+                      />
                     </div>
+                  )}
 
-                    <div className="flex flex-wrap gap-3">
-                      {selectedAttachments.map((attachment) => {
-                        const isImage =
-                          attachment.file.type.startsWith("image/");
+                  {/* Attachment Previews */}
+                  {selectedAttachments.length > 0 && (
+                    <div className="mb-3 rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-700 dark:bg-slate-800/70">
+                      <div className="mb-2 flex items-center justify-between">
+                        <p className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+                          Attachments ({selectedAttachments.length}/{MAX_FILES})
+                        </p>
 
-                        return (
-                          <div
-                            key={attachment.id}
-                            className="relative w-24 overflow-hidden rounded-xl border border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-900"
-                          >
-                            {isImage ? (
-                              <img
-                                src={attachment.previewUrl}
-                                alt={attachment.file.name}
-                                className="h-20 w-full object-cover"
-                              />
-                            ) : (
-                              <div className="flex h-20 flex-col items-center justify-center gap-1 text-blue-600 dark:text-blue-400">
-                                <FileText size={27} />
-                                <span className="text-[10px] font-semibold">
-                                  {attachment.file.name
-                                    .split(".")
-                                    .pop()
-                                    .toUpperCase()}
-                                </span>
-                              </div>
-                            )}
+                        <button
+                          type="button"
+                          onClick={clearSelectedAttachments}
+                          disabled={sending}
+                          className="text-xs font-semibold text-red-500 hover:text-red-600 disabled:opacity-50"
+                        >
+                          Remove all
+                        </button>
+                      </div>
 
-                            <div className="px-1.5 py-1">
-                              <p className="truncate text-[10px] font-medium text-slate-700 dark:text-slate-200">
-                                {attachment.file.name}
-                              </p>
-                              <p className="text-[9px] text-slate-400">
-                                {formatFileSize(attachment.file.size)}
-                              </p>
-                            </div>
+                      <div className="flex flex-wrap gap-3">
+                        {selectedAttachments.map((attachment) => {
+                          const isImage =
+                            attachment.file.type.startsWith("image/");
 
-                            <button
-                              type="button"
-                              disabled={sending}
-                              onClick={() =>
-                                handleRemoveAttachment(attachment.id)
-                              }
-                              aria-label={`Remove ${attachment.file.name}`}
-                              className="absolute right-1 top-1 flex h-6 w-6 items-center justify-center rounded-full bg-slate-900/75 text-white transition hover:bg-red-600 disabled:opacity-50"
+                          return (
+                            <div
+                              key={attachment.id}
+                              className="relative w-24 overflow-hidden rounded-xl border border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-900"
                             >
-                              <X size={13} />
-                            </button>
-                          </div>
-                        );
-                      })}
+                              {isImage ? (
+                                <img
+                                  src={attachment.previewUrl}
+                                  alt={attachment.file.name}
+                                  className="h-20 w-full object-cover"
+                                />
+                              ) : (
+                                <div className="flex h-20 flex-col items-center justify-center gap-1 text-blue-600 dark:text-blue-400">
+                                  <FileText size={27} />
+                                  <span className="text-[10px] font-semibold">
+                                    {attachment.file.name
+                                      .split(".")
+                                      .pop()
+                                      .toUpperCase()}
+                                  </span>
+                                </div>
+                              )}
+
+                              <div className="px-1.5 py-1">
+                                <p className="truncate text-[10px] font-medium text-slate-700 dark:text-slate-200">
+                                  {attachment.file.name}
+                                </p>
+                                <p className="text-[9px] text-slate-400">
+                                  {formatFileSize(attachment.file.size)}
+                                </p>
+                              </div>
+
+                              <button
+                                type="button"
+                                disabled={sending}
+                                onClick={() =>
+                                  handleRemoveAttachment(attachment.id)
+                                }
+                                aria-label={`Remove ${attachment.file.name}`}
+                                className="absolute right-1 top-1 flex h-6 w-6 items-center justify-center rounded-full bg-slate-900/75 text-white transition hover:bg-red-600 disabled:opacity-50"
+                              >
+                                <X size={13} />
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
                     </div>
-                  </div>
-                )}
+                  )}
 
-                <div className="flex items-end gap-2">
-                  <input
-                    ref={fileInputRef}
-                    type="file"
-                    multiple
-                    accept=".jpg,.jpeg,.png,.webp,.pdf,.doc,.docx,.txt"
-                    onChange={handleAttachmentSelection}
-                    className="hidden"
-                  />
+                  <div className="flex items-end gap-2">
+                    <input
+                      ref={fileInputRef}
+                      type="file"
+                      multiple
+                      accept=".jpg,.jpeg,.png,.webp,.pdf,.doc,.docx,.txt"
+                      onChange={handleAttachmentSelection}
+                      className="hidden"
+                    />
 
-                  <button
-                    type="button"
-                    onClick={() => fileInputRef.current?.click()}
-                    disabled={
-                      sending || selectedAttachments.length >= MAX_FILES
-                    }
-                    aria-label="Attach images or files"
-                    title="Attach images or documents"
-                    className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-slate-200 text-slate-500 transition hover:bg-slate-100 hover:text-blue-600 disabled:cursor-not-allowed disabled:opacity-40 dark:border-slate-700 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-blue-400"
-                  >
-                    <Paperclip size={20} />
-                  </button>
+                    <button
+                      type="button"
+                      onClick={() => fileInputRef.current?.click()}
+                      disabled={
+                        sending || selectedAttachments.length >= MAX_FILES
+                      }
+                      aria-label="Attach images or files"
+                      title="Attach images or documents"
+                      className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-slate-200 text-slate-500 transition hover:bg-slate-100 hover:text-blue-600 disabled:cursor-not-allowed disabled:opacity-40 dark:border-slate-700 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-blue-400"
+                    >
+                      <Paperclip size={20} />
+                    </button>
 
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const textarea = inputRef.current;
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const textarea = inputRef.current;
 
-                      if (textarea) {
+                        if (textarea) {
+                          cursorPositionRef.current = {
+                            start: textarea.selectionStart,
+                            end: textarea.selectionEnd,
+                          };
+                        }
+
+                        setShowEmojiPicker((previous) => !previous);
+                      }}
+                      aria-label="Choose emoji"
+                      aria-expanded={showEmojiPicker}
+                      className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-xl transition ${
+                        showEmojiPicker
+                          ? "bg-blue-100 text-blue-600 dark:bg-blue-500/20 dark:text-blue-400"
+                          : "border border-slate-200 text-slate-500 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-400 dark:hover:bg-slate-800"
+                      }`}
+                    >
+                      <Smile size={21} />
+                    </button>
+
+                    <textarea
+                      ref={inputRef}
+                      value={messageInput}
+                      onChange={(event) => {
+                        setMessageInput(event.target.value);
                         cursorPositionRef.current = {
-                          start: textarea.selectionStart,
-                          end: textarea.selectionEnd,
+                          start: event.target.selectionStart,
+                          end: event.target.selectionEnd,
                         };
+                      }}
+                      onSelect={handleMessageSelection}
+                      onKeyDown={(event) => {
+                        if (
+                          event.key === "Enter" &&
+                          !event.shiftKey &&
+                          !event.nativeEvent.isComposing
+                        ) {
+                          event.preventDefault();
+                          event.currentTarget.form?.requestSubmit();
+                        }
+                      }}
+                      rows={1}
+                      maxLength={5000}
+                      placeholder="Write a message..."
+                      className="max-h-32 min-h-12 flex-1 resize-y rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-blue-500 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                    />
+
+                    <button
+                      type="submit"
+                      disabled={
+                        (!messageInput.trim() &&
+                          selectedAttachments.length === 0) ||
+                        sending
                       }
+                      aria-label="Send message"
+                      className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-blue-600 text-white transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      {sending ? (
+                        <LoaderCircle size={19} className="animate-spin" />
+                      ) : (
+                        <Send size={19} />
+                      )}
+                    </button>
+                  </div>
 
-                      setShowEmojiPicker((previous) => !previous);
-                    }}
-                    aria-label="Choose emoji"
-                    aria-expanded={showEmojiPicker}
-                    className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-xl transition ${
-                      showEmojiPicker
-                        ? "bg-blue-100 text-blue-600 dark:bg-blue-500/20 dark:text-blue-400"
-                        : "border border-slate-200 text-slate-500 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-400 dark:hover:bg-slate-800"
-                    }`}
-                  >
-                    <Smile size={21} />
-                  </button>
+                  <div className="mt-2 flex flex-wrap items-center justify-between gap-2 px-1 text-[11px] text-slate-400">
+                    <span>Enter to send · Shift + Enter for a new line</span>
+                    <span>JPG, PNG, WEBP, PDF, DOC, DOCX, TXT · 5 MB each</span>
+                  </div>
 
-                  <textarea
-                    ref={inputRef}
-                    value={messageInput}
-                    onChange={(event) => {
-                      setMessageInput(event.target.value);
-                      cursorPositionRef.current = {
-                        start: event.target.selectionStart,
-                        end: event.target.selectionEnd,
-                      };
-                    }}
-                    onSelect={handleMessageSelection}
-                    onKeyDown={(event) => {
-                      if (
-                        event.key === "Enter" &&
-                        !event.shiftKey &&
-                        !event.nativeEvent.isComposing
-                      ) {
-                        event.preventDefault();
-                        event.currentTarget.form?.requestSubmit();
-                      }
-                    }}
-                    rows={1}
-                    maxLength={5000}
-                    placeholder="Write a message..."
-                    className="max-h-32 min-h-12 flex-1 resize-y rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-blue-500 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
-                  />
-
-                  <button
-                    type="submit"
-                    disabled={
-                      (!messageInput.trim() &&
-                        selectedAttachments.length === 0) ||
-                      sending
-                    }
-                    aria-label="Send message"
-                    className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-blue-600 text-white transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
-                  >
-                    {sending ? (
-                      <LoaderCircle size={19} className="animate-spin" />
-                    ) : (
-                      <Send size={19} />
-                    )}
-                  </button>
-                </div>
-
-                <div className="mt-2 flex flex-wrap items-center justify-between gap-2 px-1 text-[11px] text-slate-400">
-                  <span>Enter to send · Shift + Enter for a new line</span>
-                  <span>JPG, PNG, WEBP, PDF, DOC, DOCX, TXT · 5 MB each</span>
-                </div>
-
-                {chatError && (
-                  <p className="mt-2 text-xs text-red-500">{chatError}</p>
-                )}
-              </form>
+                  {chatError && (
+                    <p className="mt-2 text-xs text-red-500">{chatError}</p>
+                  )}
+                </form>
+              )}
             </>
           ) : (
             <div className="hidden flex-1 flex-col items-center justify-center p-8 text-center lg:flex">
