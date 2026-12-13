@@ -1,6 +1,6 @@
 import api from "./api";
 
-// Get all conversations for the logged-in user
+// Get all conversations for the logged-in user.
 export const getConversations = async () => {
   try {
     const response = await api.get("/messages/conversations");
@@ -14,7 +14,7 @@ export const getConversations = async () => {
   }
 };
 
-// Start a conversation or retrieve an existing one
+// Create or retrieve an existing conversation.
 export const createOrGetConversation = async (userId) => {
   try {
     const response = await api.post(`/messages/conversations/${userId}`);
@@ -28,7 +28,7 @@ export const createOrGetConversation = async (userId) => {
   }
 };
 
-// Get messages from a conversation
+// Get messages from a conversation.
 export const getMessages = async (conversationId, page = 1, limit = 30) => {
   try {
     const response = await api.get(`/messages/${conversationId}`, {
@@ -45,7 +45,7 @@ export const getMessages = async (conversationId, page = 1, limit = 30) => {
   }
 };
 
-// Send a text message or a message with attachments
+// Send a text message, attachments, or both.
 export const sendMessage = async (
   conversationId,
   content = "",
@@ -58,7 +58,6 @@ export const sendMessage = async (
 
     if (hasAttachments) {
       payload = new FormData();
-
       payload.append("content", content);
 
       attachments.forEach((file) => {
@@ -68,17 +67,7 @@ export const sendMessage = async (
       payload = { content };
     }
 
-    const response = await api.post(
-      `/messages/${conversationId}`,
-      payload,
-      hasAttachments
-        ? {
-            headers: {
-              "Content-Type": "multipart/form-data",
-            },
-          }
-        : {},
-    );
+    const response = await api.post(`/messages/${conversationId}`, payload);
 
     return response.data;
   } catch (error) {
@@ -90,30 +79,66 @@ export const sendMessage = async (
   }
 };
 
-// Mark incoming messages as read
+// Edit an existing message.
+export const editMessage = async (messageId, content) => {
+  try {
+    const response = await api.put(`/messages/message/${messageId}`, {
+      content,
+    });
+
+    return response.data;
+  } catch (error) {
+    throw new Error(
+      error.response?.data?.message ||
+        error.message ||
+        "Failed to edit message.",
+    );
+  }
+};
+
+// Delete a message only for the logged-in user.
+export const deleteMessageForMe = async (messageId) => {
+  try {
+    const response = await api.delete(`/messages/message/${messageId}/me`);
+
+    return response.data;
+  } catch (error) {
+    throw new Error(
+      error.response?.data?.message ||
+        error.message ||
+        "Failed to delete message for you.",
+    );
+  }
+};
+
+// Delete a message for everyone.
+export const deleteMessageForEveryone = async (messageId) => {
+  try {
+    const response = await api.delete(
+      `/messages/message/${messageId}/everyone`,
+    );
+
+    return response.data;
+  } catch (error) {
+    throw new Error(
+      error.response?.data?.message ||
+        error.message ||
+        "Failed to delete message for everyone.",
+    );
+  }
+};
+
+// Mark incoming messages as read.
 export const markMessagesAsRead = async (conversationId) => {
   try {
     const response = await api.patch(`/messages/${conversationId}/read`);
+
     return response.data;
   } catch (error) {
     throw new Error(
       error.response?.data?.message ||
         error.message ||
         "Failed to mark messages as read.",
-    );
-  }
-};
-
-// Delete your own message
-export const deleteMessage = async (messageId) => {
-  try {
-    const response = await api.delete(`/messages/message/${messageId}`);
-    return response.data;
-  } catch (error) {
-    throw new Error(
-      error.response?.data?.message ||
-        error.message ||
-        "Failed to delete message.",
     );
   }
 };

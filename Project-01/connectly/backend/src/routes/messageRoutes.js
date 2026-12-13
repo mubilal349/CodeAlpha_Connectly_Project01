@@ -6,7 +6,9 @@ import {
   getMessages,
   sendMessage,
   markMessagesAsRead,
-  deleteMessage,
+  editMessage,
+  deleteMessageForMe,
+  deleteMessageForEveryone,
 } from "../controllers/messageController.js";
 
 import protect from "../middleware/authMiddleware.js";
@@ -14,29 +16,32 @@ import { uploadChatAttachments } from "../middleware/uploadMiddleware.js";
 
 const router = express.Router();
 
-// All messaging routes require authentication.
+// Protect all messaging routes.
 router.use(protect);
 
-// Get all conversations for the logged-in user.
+// Conversations.
 router.get("/conversations", getConversations);
-
-// Start or retrieve a conversation.
 router.post("/conversations/:userId", createOrGetConversation);
 
-// Get messages from a conversation.
+// Message retrieval and sending.
 router.get("/:conversationId", getMessages);
 
-// Send text, attachments, or both.
 router.post(
   "/:conversationId",
   uploadChatAttachments.array("attachments", 5),
   sendMessage,
 );
 
-// Mark incoming messages as read.
-router.patch("/:conversationId/read", markMessagesAsRead);
+// Edit a message.
+router.put("/message/:messageId", editMessage);
 
-// Delete a message.
-router.delete("/message/:messageId", deleteMessage);
+// Delete a message for the current user.
+router.delete("/message/:messageId/me", deleteMessageForMe);
+
+// Delete a message for everyone.
+router.delete("/message/:messageId/everyone", deleteMessageForEveryone);
+
+// Read receipts.
+router.patch("/:conversationId/read", markMessagesAsRead);
 
 export default router;

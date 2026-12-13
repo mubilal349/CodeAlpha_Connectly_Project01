@@ -7,42 +7,32 @@ const attachmentSchema = new mongoose.Schema(
       enum: ["image", "file"],
       required: true,
     },
-
     url: {
       type: String,
       required: true,
     },
-
     publicId: {
       type: String,
       default: "",
     },
-
     originalName: {
       type: String,
-      required: true,
-      trim: true,
+      default: "",
     },
-
     mimeType: {
       type: String,
-      required: true,
+      default: "",
     },
-
     size: {
       type: Number,
-      required: true,
-      min: 1,
+      default: 0,
     },
-
     format: {
       type: String,
       default: "",
     },
   },
-  {
-    _id: false,
-  },
+  { _id: false },
 );
 
 const messageSchema = new mongoose.Schema(
@@ -51,7 +41,6 @@ const messageSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
       ref: "Conversation",
       required: true,
-      index: true,
     },
 
     sender: {
@@ -71,9 +60,7 @@ const messageSchema = new mongoose.Schema(
       type: [attachmentSchema],
       default: [],
       validate: {
-        validator: function (attachments) {
-          return attachments.length <= 5;
-        },
+        validator: (attachments) => attachments.length <= 5,
         message: "A message cannot contain more than 5 attachments.",
       },
     },
@@ -87,35 +74,52 @@ const messageSchema = new mongoose.Schema(
       type: Date,
       default: null,
     },
+
+    // When the sender edits the message.
+    editedAt: {
+      type: Date,
+      default: null,
+    },
+
+    // Users who have deleted this message from their own inbox.
+    deletedFor: [
+      {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: "User",
+      },
+    ],
+
+    // Soft deletion for both participants.
+    isDeletedForEveryone: {
+      type: Boolean,
+      default: false,
+    },
   },
   {
     timestamps: true,
   },
 );
 
-// A message must contain text or at least one attachment.
+// A message must contain text or at least one attachment,
+// unless it has been deleted for everyone.
 messageSchema.pre("validate", function () {
-  const hasText = Boolean(this.content?.trim());
-  const hasAttachments =
-    Array.isArray(this.attachments) && this.attachments.length > 0;
-
-  if (!hasText && !hasAttachments) {
-    this.invalidate(
-      "content",
-      "A message must contain text or at least one attachment.",
-    );
+  if (
+    !this.isDeletedForEveryone &&
+    !this.content?.trim() &&
+    (!this.attachments || this.attachments.length === 0)
+  ) {
+    this.invalidate("content", "A message must contain text or an attachment.");
   }
 });
 
-// Retrieve conversation messages in chronological order.
-messageSchema.index({ conversation: 1, createdAt: -1 });
+// Conversation message retrieval.
+messageSchema.index({ conversation: 1, createdAt: 1 });
 
-// Efficiently retrieve unread messages from a sender.
-messageSchema.index({
-  conversation: 1,
-  sender: 1,
-  isRead: 1,
-});
+// Unread message retrieval.
+messageSchema.index({ conversation: 1, sender: 1, isRead: 1 });
+
+// Per-user deletion lookup.
+messageSchema.index({ deletedFor: 1 });
 
 const Message = mongoose.model("Message", messageSchema);
 

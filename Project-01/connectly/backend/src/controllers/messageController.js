@@ -6,11 +6,33 @@ import Message from "../models/Message.js";
 import { getIO } from "../config/socket.js";
 import uploadToCloudinary from "../services/cloudinaryService.js";
 
-// Get all conversations belonging to the logged-in user
+// Check whether a user belongs to a conversation.
+const isConversationParticipant = (conversation, userId) => {
+  return conversation.participants.some(
+    (participant) => participant.toString() === userId.toString(),
+  );
+};
+
+// Emit an event to all participants in a conversation.
+const emitToParticipants = (conversation, event, payload) => {
+  try {
+    const io = getIO();
+
+    conversation.participants.forEach((participantId) => {
+      io.to(`user:${participantId.toString()}`).emit(event, payload);
+    });
+  } catch (error) {
+    console.error(`Socket event ${event} error:`, error.message);
+  }
+};
+
+// Get all conversations belonging to the logged-in user.
 export const getConversations = async (req, res) => {
   try {
+    const currentUserId = req.user._id;
+
     const conversations = await Conversation.find({
-      participants: req.user._id,
+      participants: currentUserId,
     })
       .populate("participants", "username fullName avatar")
       .populate({
@@ -21,6 +43,31 @@ export const getConversations = async (req, res) => {
         },
       })
       .sort({ lastMessageAt: -1, updatedAt: -1 });
+
+    // A message deleted for me should not appear in my conversation preview.
+    await Promise.all(
+      conversations.map(async (conversation) => {
+        const lastMessage = conversation.lastMessage;
+
+        if (
+          lastMessage &&
+          (lastMessage.isDeletedForEveryone ||
+            lastMessage.deletedFor?.some(
+              (id) => id.toString() === currentUserId.toString(),
+            ))
+        ) {
+          const latestVisibleMessage = await Message.findOne({
+            conversation: conversation._id,
+            isDeletedForEveryone: false,
+            deletedFor: { $ne: currentUserId },
+          })
+            .sort({ createdAt: -1 })
+            .populate("sender", "username fullName avatar");
+
+          conversation.lastMessage = latestVisibleMessage || null;
+        }
+      }),
+    );
 
     return res.status(200).json({
       success: true,
@@ -37,7 +84,7 @@ export const getConversations = async (req, res) => {
   }
 };
 
-// Start a new conversation or retrieve an existing one
+// Start a new conversation or retrieve an existing one.
 export const createOrGetConversation = async (req, res) => {
   try {
     const { userId } = req.params;
@@ -124,7 +171,7 @@ export const createOrGetConversation = async (req, res) => {
   }
 };
 
-// Get messages from a conversation
+// Get messages from a conversation.
 export const getMessages = async (req, res) => {
   try {
     const { conversationId } = req.params;
@@ -146,11 +193,7 @@ export const getMessages = async (req, res) => {
       });
     }
 
-    const isParticipant = conversation.participants.some(
-      (participant) => participant.toString() === currentUserId.toString(),
-    );
-
-    if (!isParticipant) {
+    if (!isConversationParticipant(conversation, currentUserId)) {
       return res.status(403).json({
         success: false,
         message: "You are not allowed to access this conversation.",
@@ -163,13 +206,15 @@ export const getMessages = async (req, res) => {
       Math.max(1, Number.parseInt(req.query.limit, 10) || 30),
     );
 
-    const totalMessages = await Message.countDocuments({
+    // Hide messages deleted for this particular user.
+    const messageFilter = {
       conversation: conversationId,
-    });
+      deletedFor: { $ne: currentUserId },
+    };
 
-    const messages = await Message.find({
-      conversation: conversationId,
-    })
+    const totalMessages = await Message.countDocuments(messageFilter);
+
+    const messages = await Message.find(messageFilter)
       .populate("sender", "username fullName avatar")
       .sort({ createdAt: -1 })
       .skip((page - 1) * limit)
@@ -198,7 +243,7 @@ export const getMessages = async (req, res) => {
   }
 };
 
-// Send a message containing text, attachments, or both
+// Send a message containing text, attachments, or both.
 export const sendMessage = async (req, res) => {
   const uploadedAttachments = [];
 
@@ -241,11 +286,7 @@ export const sendMessage = async (req, res) => {
       });
     }
 
-    const isParticipant = conversation.participants.some(
-      (participant) => participant.toString() === currentUserId.toString(),
-    );
-
-    if (!isParticipant) {
+    if (!isConversationParticipant(conversation, currentUserId)) {
       return res.status(403).json({
         success: false,
         message: "You are not allowed to send messages here.",
@@ -274,7 +315,7 @@ export const sendMessage = async (req, res) => {
         },
       );
 
-      const attachment = {
+      uploadedAttachments.push({
         type: isImage ? "image" : "file",
         url: uploadedFile.url,
         publicId: uploadedFile.publicId,
@@ -282,12 +323,9 @@ export const sendMessage = async (req, res) => {
         mimeType: file.mimetype,
         size: uploadedFile.bytes || file.size,
         format: uploadedFile.format,
-      };
-
-      uploadedAttachments.push(attachment);
+      });
     }
 
-    // Save message in MongoDB.
     const message = await Message.create({
       conversation: conversationId,
       sender: currentUserId,
@@ -295,31 +333,17 @@ export const sendMessage = async (req, res) => {
       attachments: uploadedAttachments,
     });
 
-    // Update conversation preview.
     conversation.lastMessage = message._id;
     conversation.lastMessageAt = message.createdAt;
 
     await conversation.save();
 
-    // Populate sender information for the frontend.
     const populatedMessage = await Message.findById(message._id).populate(
       "sender",
       "username fullName avatar",
     );
 
-    // Deliver the persisted message to both participants.
-    try {
-      const io = getIO();
-
-      conversation.participants.forEach((participantId) => {
-        io.to(`user:${participantId.toString()}`).emit(
-          "message:new",
-          populatedMessage,
-        );
-      });
-    } catch (socketError) {
-      console.error("Real-time message delivery error:", socketError.message);
-    }
+    emitToParticipants(conversation, "message:new", populatedMessage);
 
     return res.status(201).json({
       success: true,
@@ -343,7 +367,275 @@ export const sendMessage = async (req, res) => {
   }
 };
 
-// Mark messages from the other participant as read
+// Edit a message. Only its original sender can edit it.
+export const editMessage = async (req, res) => {
+  try {
+    const { messageId } = req.params;
+    const currentUserId = req.user._id;
+
+    const content =
+      typeof req.body.content === "string" ? req.body.content.trim() : null;
+
+    if (!mongoose.Types.ObjectId.isValid(messageId)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid message ID.",
+      });
+    }
+
+    if (content === null) {
+      return res.status(400).json({
+        success: false,
+        message: "Message content is required.",
+      });
+    }
+
+    if (content.length > 5000) {
+      return res.status(400).json({
+        success: false,
+        message: "Message cannot exceed 5000 characters.",
+      });
+    }
+
+    const message = await Message.findById(messageId);
+
+    if (!message) {
+      return res.status(404).json({
+        success: false,
+        message: "Message not found.",
+      });
+    }
+
+    if (message.sender.toString() !== currentUserId.toString()) {
+      return res.status(403).json({
+        success: false,
+        message: "You can only edit your own messages.",
+      });
+    }
+
+    if (message.isDeletedForEveryone) {
+      return res.status(400).json({
+        success: false,
+        message: "This message has already been deleted.",
+      });
+    }
+
+    if (!content && message.attachments.length === 0) {
+      return res.status(400).json({
+        success: false,
+        message: "Message content cannot be empty.",
+      });
+    }
+
+    const conversation = await Conversation.findById(message.conversation);
+
+    if (!conversation) {
+      return res.status(404).json({
+        success: false,
+        message: "Conversation not found.",
+      });
+    }
+
+    if (!isConversationParticipant(conversation, currentUserId)) {
+      return res.status(403).json({
+        success: false,
+        message: "You are not allowed to edit this message.",
+      });
+    }
+
+    message.content = content;
+    message.editedAt = new Date();
+
+    await message.save();
+
+    const populatedMessage = await Message.findById(message._id).populate(
+      "sender",
+      "username fullName avatar",
+    );
+
+    emitToParticipants(conversation, "message:updated", populatedMessage);
+
+    return res.status(200).json({
+      success: true,
+      message: "Message updated successfully!",
+      data: populatedMessage,
+    });
+  } catch (error) {
+    console.error("Edit Message Error:", error);
+
+    if (error.name === "ValidationError") {
+      return res.status(400).json({
+        success: false,
+        message: error.message,
+      });
+    }
+
+    return res.status(500).json({
+      success: false,
+      message: "Server error while editing message.",
+    });
+  }
+};
+
+// Delete a message only for the logged-in user.
+export const deleteMessageForMe = async (req, res) => {
+  try {
+    const { messageId } = req.params;
+    const currentUserId = req.user._id;
+
+    if (!mongoose.Types.ObjectId.isValid(messageId)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid message ID.",
+      });
+    }
+
+    const message = await Message.findById(messageId);
+
+    if (!message) {
+      return res.status(404).json({
+        success: false,
+        message: "Message not found.",
+      });
+    }
+
+    const conversation = await Conversation.findById(message.conversation);
+
+    if (!conversation) {
+      return res.status(404).json({
+        success: false,
+        message: "Conversation not found.",
+      });
+    }
+
+    if (!isConversationParticipant(conversation, currentUserId)) {
+      return res.status(403).json({
+        success: false,
+        message: "You are not allowed to delete this message.",
+      });
+    }
+
+    await Message.updateOne(
+      { _id: messageId },
+      { $addToSet: { deletedFor: currentUserId } },
+    );
+
+    // Notify only this user's connected devices.
+    try {
+      getIO()
+        .to(`user:${currentUserId.toString()}`)
+        .emit("message:deleted-for-me", {
+          messageId: messageId.toString(),
+          conversationId: conversation._id.toString(),
+        });
+    } catch (socketError) {
+      console.error("Delete-for-me socket error:", socketError.message);
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: "Message deleted from your conversation.",
+      messageId,
+      conversationId: conversation._id,
+    });
+  } catch (error) {
+    console.error("Delete Message For Me Error:", error.message);
+
+    return res.status(500).json({
+      success: false,
+      message: "Server error while deleting message.",
+    });
+  }
+};
+
+// Delete a message for both participants.
+// Only the original sender can perform this action.
+export const deleteMessageForEveryone = async (req, res) => {
+  try {
+    const { messageId } = req.params;
+    const currentUserId = req.user._id;
+
+    if (!mongoose.Types.ObjectId.isValid(messageId)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid message ID.",
+      });
+    }
+
+    const message = await Message.findById(messageId);
+
+    if (!message) {
+      return res.status(404).json({
+        success: false,
+        message: "Message not found.",
+      });
+    }
+
+    if (message.sender.toString() !== currentUserId.toString()) {
+      return res.status(403).json({
+        success: false,
+        message: "You can only delete your own messages for everyone.",
+      });
+    }
+
+    if (message.isDeletedForEveryone) {
+      return res.status(400).json({
+        success: false,
+        message: "This message has already been deleted.",
+      });
+    }
+
+    const conversation = await Conversation.findById(message.conversation);
+
+    if (!conversation) {
+      return res.status(404).json({
+        success: false,
+        message: "Conversation not found.",
+      });
+    }
+
+    if (!isConversationParticipant(conversation, currentUserId)) {
+      return res.status(403).json({
+        success: false,
+        message: "You are not allowed to delete this message.",
+      });
+    }
+
+    // Keep the document so both participants can see a deletion notice.
+    message.isDeletedForEveryone = true;
+    message.content = "";
+    message.attachments = [];
+    message.editedAt = null;
+
+    await message.save();
+
+    // If this was the conversation's latest message, keep its reference.
+    // The frontend can display the deleted-message placeholder.
+    emitToParticipants(conversation, "message:updated", {
+      ...message.toObject(),
+      conversation: conversation._id,
+    });
+
+    return res.status(200).json({
+      success: true,
+      message: "Message deleted for everyone.",
+      data: message,
+    });
+  } catch (error) {
+    console.error("Delete Message For Everyone Error:");
+    console.error("Name:", error.name);
+    console.error("Message:", error.message);
+    console.error("Stack:", error.stack);
+
+    return res.status(500).json({
+      success: false,
+      message: "Server error while deleting message for everyone.",
+      error: error.message,
+    });
+  }
+};
+
+// Mark messages from the other participant as read.
 export const markMessagesAsRead = async (req, res) => {
   try {
     const { conversationId } = req.params;
@@ -365,11 +657,7 @@ export const markMessagesAsRead = async (req, res) => {
       });
     }
 
-    const isParticipant = conversation.participants.some(
-      (participant) => participant.toString() === currentUserId.toString(),
-    );
-
-    if (!isParticipant) {
+    if (!isConversationParticipant(conversation, currentUserId)) {
       return res.status(403).json({
         success: false,
         message: "You are not allowed to access this conversation.",
@@ -401,62 +689,6 @@ export const markMessagesAsRead = async (req, res) => {
     return res.status(500).json({
       success: false,
       message: "Server error while updating message status.",
-    });
-  }
-};
-
-// Delete a message sent by the logged-in user
-export const deleteMessage = async (req, res) => {
-  try {
-    const { messageId } = req.params;
-    const currentUserId = req.user._id;
-
-    if (!mongoose.Types.ObjectId.isValid(messageId)) {
-      return res.status(400).json({
-        success: false,
-        message: "Invalid message ID.",
-      });
-    }
-
-    const message = await Message.findById(messageId);
-
-    if (!message) {
-      return res.status(404).json({
-        success: false,
-        message: "Message not found.",
-      });
-    }
-
-    if (message.sender.toString() !== currentUserId.toString()) {
-      return res.status(403).json({
-        success: false,
-        message: "You are not allowed to delete this message.",
-      });
-    }
-
-    const conversationId = message.conversation;
-
-    await message.deleteOne();
-
-    const latestMessage = await Message.findOne({
-      conversation: conversationId,
-    }).sort({ createdAt: -1 });
-
-    await Conversation.findByIdAndUpdate(conversationId, {
-      lastMessage: latestMessage?._id || null,
-      lastMessageAt: latestMessage?.createdAt || null,
-    });
-
-    return res.status(200).json({
-      success: true,
-      message: "Message deleted successfully!",
-    });
-  } catch (error) {
-    console.error("Delete Message Error:", error.message);
-
-    return res.status(500).json({
-      success: false,
-      message: "Server error while deleting message.",
     });
   }
 };

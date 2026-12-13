@@ -17,8 +17,11 @@ import {
   Paperclip,
   X,
   FileText,
-  Image as ImageIcon,
   Download,
+  MoreVertical,
+  Pencil,
+  Trash2,
+  Check,
 } from "lucide-react";
 
 import { useAuth } from "../../context/AuthContext";
@@ -30,6 +33,9 @@ import {
   getMessages,
   sendMessage,
   markMessagesAsRead,
+  editMessage,
+  deleteMessageForMe,
+  deleteMessageForEveryone,
 } from "../../services/messageService";
 
 import { getFollowers, getFollowing } from "../../services/followService";
@@ -59,11 +65,21 @@ function getInitials(name = "Connectly User") {
     .toUpperCase();
 }
 
+function getId(value) {
+  if (!value) return "";
+  return typeof value === "object"
+    ? value._id?.toString() || ""
+    : value.toString();
+}
+
+function getResponseMessage(response) {
+  return response?.message || response?.data || response;
+}
+
 function formatMessageTime(date) {
   if (!date) return "";
 
   const messageDate = new Date(date);
-
   if (Number.isNaN(messageDate.getTime())) return "";
 
   return messageDate.toLocaleTimeString([], {
@@ -76,7 +92,6 @@ function formatConversationTime(date) {
   if (!date) return "";
 
   const messageDate = new Date(date);
-
   if (Number.isNaN(messageDate.getTime())) return "";
 
   const now = new Date();
@@ -212,6 +227,11 @@ function MessagesPage() {
   const [mobileChatOpen, setMobileChatOpen] = useState(false);
   const [showEmojiPicker, setShowEmojiPicker] = useState(false);
 
+  const [editingMessageId, setEditingMessageId] = useState(null);
+  const [editingContent, setEditingContent] = useState("");
+  const [openMessageMenuId, setOpenMessageMenuId] = useState(null);
+  const [messageActionLoading, setMessageActionLoading] = useState(false);
+
   const [loading, setLoading] = useState(true);
   const [messagesLoading, setMessagesLoading] = useState(false);
   const [peopleLoading, setPeopleLoading] = useState(false);
@@ -228,39 +248,28 @@ function MessagesPage() {
   const fileInputRef = useRef(null);
   const socketRef = useRef(null);
   const emojiPickerRef = useRef(null);
-
-  // Keep track of created object URLs so they can be released.
   const previewUrlsRef = useRef(new Set());
 
-  const cursorPositionRef = useRef({
-    start: 0,
-    end: 0,
-  });
+  const cursorPositionRef = useRef({ start: 0, end: 0 });
 
   const currentUserId = user?._id?.toString();
 
   const selectedConversationRef = useRef(null);
   selectedConversationRef.current = selectedConversation;
 
-  // Release preview URLs when the component unmounts.
   useEffect(() => {
     return () => {
-      previewUrlsRef.current.forEach((url) => {
-        URL.revokeObjectURL(url);
-      });
-
+      previewUrlsRef.current.forEach((url) => URL.revokeObjectURL(url));
       previewUrlsRef.current.clear();
     };
   }, []);
 
-  // Fetch conversations.
   const fetchConversations = useCallback(async () => {
     try {
       setLoading(true);
       setError("");
 
       const response = await getConversations();
-
       setConversations(response.conversations || []);
     } catch (err) {
       setError(err.message || "Unable to load conversations.");
@@ -269,7 +278,6 @@ function MessagesPage() {
     }
   }, []);
 
-  // Fetch followers and following.
   const fetchPeople = useCallback(async () => {
     if (!user?._id) return;
 
@@ -295,12 +303,11 @@ function MessagesPage() {
     fetchConversations();
   }, [fetchConversations]);
 
-  // Real-time Socket.IO connection.
+  // Real-time messaging, edits, and deletions.
   useEffect(() => {
     if (!currentUserId) return;
 
     const token = getToken();
-
     if (!token) return;
 
     const socket = io(SOCKET_URL, {
@@ -321,54 +328,39 @@ function MessagesPage() {
     socket.on("message:new", (newMessage) => {
       if (!newMessage?._id) return;
 
-      const conversationId =
-        typeof newMessage.conversation === "object"
-          ? newMessage.conversation?._id?.toString()
-          : newMessage.conversation?.toString();
-
+      const conversationId = getId(newMessage.conversation);
       if (!conversationId) return;
 
-      setConversations((previousConversations) => {
-        const updatedConversations = previousConversations.map(
-          (conversation) => {
-            if (conversation._id.toString() !== conversationId) {
-              return conversation;
-            }
-
-            return {
-              ...conversation,
-              lastMessage: newMessage,
-              lastMessageAt: newMessage.createdAt,
-            };
-          },
-        );
-
-        return updatedConversations.sort(
-          (a, b) =>
-            new Date(b.lastMessageAt || b.updatedAt).getTime() -
-            new Date(a.lastMessageAt || a.updatedAt).getTime(),
-        );
-      });
+      setConversations((previous) =>
+        previous
+          .map((conversation) =>
+            conversation._id.toString() === conversationId
+              ? {
+                  ...conversation,
+                  lastMessage: newMessage,
+                  lastMessageAt: newMessage.createdAt,
+                }
+              : conversation,
+          )
+          .sort(
+            (a, b) =>
+              new Date(b.lastMessageAt || b.updatedAt).getTime() -
+              new Date(a.lastMessageAt || a.updatedAt).getTime(),
+          ),
+      );
 
       const activeConversation = selectedConversationRef.current;
 
       if (activeConversation?._id?.toString() === conversationId) {
-        setMessages((previousMessages) => {
-          const alreadyExists = previousMessages.some(
-            (message) => message._id === newMessage._id,
-          );
+        setMessages((previous) => {
+          if (previous.some((message) => message._id === newMessage._id)) {
+            return previous;
+          }
 
-          if (alreadyExists) return previousMessages;
-
-          return [...previousMessages, newMessage];
+          return [...previous, newMessage];
         });
 
-        const senderId =
-          typeof newMessage.sender === "object"
-            ? newMessage.sender?._id?.toString()
-            : newMessage.sender?.toString();
-
-        if (senderId !== currentUserId) {
+        if (getId(newMessage.sender) !== currentUserId) {
           markMessagesAsRead(conversationId).catch((err) => {
             console.error("Unable to mark incoming message as read:", err);
           });
@@ -376,17 +368,59 @@ function MessagesPage() {
       }
     });
 
+    // Both participants receive this event after an edit or delete-for-everyone.
+    socket.on("message:updated", (updatedMessage) => {
+      if (!updatedMessage?._id) return;
+
+      const conversationId = getId(updatedMessage.conversation);
+
+      setMessages((previous) =>
+        previous.map((message) =>
+          message._id === updatedMessage._id
+            ? { ...message, ...updatedMessage }
+            : message,
+        ),
+      );
+
+      if (conversationId) {
+        setConversations((previous) =>
+          previous.map((conversation) =>
+            conversation._id.toString() === conversationId &&
+            conversation.lastMessage?._id === updatedMessage._id
+              ? { ...conversation, lastMessage: updatedMessage }
+              : conversation,
+          ),
+        );
+      }
+    });
+
+    // This event is sent only to the user who chose Delete for me.
+    socket.on("message:deleted-for-me", (payload) => {
+      if (!payload?.messageId) return;
+
+      const conversationId = getId(payload.conversationId);
+
+      setMessages((previous) =>
+        previous.filter((message) => message._id !== payload.messageId),
+      );
+
+      if (conversationId) {
+        fetchConversations();
+      }
+    });
+
     return () => {
       socket.off("message:new");
+      socket.off("message:updated");
+      socket.off("message:deleted-for-me");
       socket.disconnect();
 
       if (socketRef.current === socket) {
         socketRef.current = null;
       }
     };
-  }, [currentUserId]);
+  }, [currentUserId, fetchConversations]);
 
-  // Combine followers and following without duplicates.
   const allPeople = useMemo(() => {
     const peopleMap = new Map();
 
@@ -399,10 +433,8 @@ function MessagesPage() {
     return Array.from(peopleMap.values());
   }, [followers, following]);
 
-  // Filter conversations.
   const filteredConversations = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
-
     if (!query) return conversations;
 
     return conversations.filter((conversation) => {
@@ -420,29 +452,22 @@ function MessagesPage() {
     });
   }, [conversations, searchQuery, currentUserId]);
 
-  // Filter people.
   const filteredPeople = useMemo(() => {
     let people = allPeople;
 
-    if (activeTab === "followers") {
-      people = followers;
-    } else if (activeTab === "following") {
-      people = following;
-    }
+    if (activeTab === "followers") people = followers;
+    if (activeTab === "following") people = following;
 
     const query = searchQuery.trim().toLowerCase();
-
     if (!query) return people;
 
-    return people.filter((person) => {
-      return (
+    return people.filter(
+      (person) =>
         (person.fullName || "").toLowerCase().includes(query) ||
-        (person.username || "").toLowerCase().includes(query)
-      );
-    });
+        (person.username || "").toLowerCase().includes(query),
+    );
   }, [allPeople, followers, following, activeTab, searchQuery]);
 
-  // Scroll to the latest message.
   const scrollToBottom = useCallback(() => {
     messagesEndRef.current?.scrollIntoView({
       behavior: "smooth",
@@ -454,7 +479,6 @@ function MessagesPage() {
     scrollToBottom();
   }, [messages, scrollToBottom]);
 
-  // Clear selected attachment previews.
   const clearSelectedAttachments = useCallback(() => {
     setSelectedAttachments((previous) => {
       previous.forEach((attachment) => {
@@ -470,7 +494,6 @@ function MessagesPage() {
     }
   }, []);
 
-  // Open an existing conversation.
   const openConversation = useCallback(
     async (conversation) => {
       if (!conversation?._id) return;
@@ -484,17 +507,15 @@ function MessagesPage() {
       setChatError("");
       setMessageInput("");
       setShowEmojiPicker(false);
+      setEditingMessageId(null);
+      setOpenMessageMenuId(null);
 
-      cursorPositionRef.current = {
-        start: 0,
-        end: 0,
-      };
+      cursorPositionRef.current = { start: 0, end: 0 };
 
       try {
         setMessagesLoading(true);
 
         const response = await getMessages(conversation._id, 1, 30);
-
         setMessages(response.messages || []);
 
         try {
@@ -513,7 +534,6 @@ function MessagesPage() {
     [fetchConversations, clearSelectedAttachments],
   );
 
-  // Open people list.
   const handleOpenPeople = () => {
     clearSelectedAttachments();
 
@@ -525,11 +545,12 @@ function MessagesPage() {
     setChatError("");
     setShowEmojiPicker(false);
     setMessageInput("");
+    setEditingMessageId(null);
+    setOpenMessageMenuId(null);
 
     fetchPeople();
   };
 
-  // Start a new conversation.
   const handleStartConversation = async (person) => {
     try {
       setStartingConversation(person._id);
@@ -543,7 +564,6 @@ function MessagesPage() {
       }
 
       await fetchConversations();
-
       setShowPeople(false);
       setSearchQuery("");
 
@@ -555,7 +575,6 @@ function MessagesPage() {
     }
   };
 
-  // Remember the cursor position in the message textarea.
   const handleMessageSelection = (event) => {
     cursorPositionRef.current = {
       start: event.target.selectionStart,
@@ -563,7 +582,6 @@ function MessagesPage() {
     };
   };
 
-  // Insert selected emoji at the current cursor position.
   const handleEmojiSelect = (emojiData) => {
     const emoji = emojiData.emoji;
     const textarea = inputRef.current;
@@ -604,7 +622,6 @@ function MessagesPage() {
     });
   };
 
-  // Close emoji picker when clicking outside.
   useEffect(() => {
     if (!showEmojiPicker) return;
 
@@ -626,10 +643,8 @@ function MessagesPage() {
     };
   }, [showEmojiPicker]);
 
-  // Select and validate attachments.
   const handleAttachmentSelection = (event) => {
     const files = Array.from(event.target.files || []);
-
     if (!files.length) return;
 
     setChatError("");
@@ -670,9 +685,7 @@ function MessagesPage() {
         ? URL.createObjectURL(file)
         : "";
 
-      if (previewUrl) {
-        previewUrlsRef.current.add(previewUrl);
-      }
+      if (previewUrl) previewUrlsRef.current.add(previewUrl);
 
       return {
         id: `${Date.now()}-${Math.random()}`,
@@ -688,7 +701,6 @@ function MessagesPage() {
     event.target.value = "";
   };
 
-  // Remove an attachment before sending.
   const handleRemoveAttachment = (attachmentId) => {
     setSelectedAttachments((previous) => {
       const attachment = previous.find((item) => item.id === attachmentId);
@@ -702,12 +714,10 @@ function MessagesPage() {
     });
   };
 
-  // Send a message containing text, attachments, or both.
   const handleSendMessage = async (event) => {
     event.preventDefault();
 
     const content = messageInput.trim();
-
     const files = selectedAttachments.map((attachment) => attachment.file);
 
     if ((!content && files.length === 0) || !selectedConversation || sending) {
@@ -725,24 +735,22 @@ function MessagesPage() {
         files,
       );
 
-      const sentMessage = response.data;
+      const sentMessage = getResponseMessage(response);
 
       if (!sentMessage?._id) {
         throw new Error("The server did not return the sent message.");
       }
 
-      setMessages((previousMessages) => {
-        const alreadyExists = previousMessages.some(
-          (message) => message._id === sentMessage._id,
-        );
+      setMessages((previous) => {
+        if (previous.some((message) => message._id === sentMessage._id)) {
+          return previous;
+        }
 
-        if (alreadyExists) return previousMessages;
-
-        return [...previousMessages, sentMessage];
+        return [...previous, sentMessage];
       });
 
-      setConversations((previousConversations) =>
-        previousConversations
+      setConversations((previous) =>
+        previous
           .map((conversation) =>
             conversation._id === selectedConversation._id
               ? {
@@ -762,15 +770,147 @@ function MessagesPage() {
       setMessageInput("");
       clearSelectedAttachments();
 
-      cursorPositionRef.current = {
-        start: 0,
-        end: 0,
-      };
+      cursorPositionRef.current = { start: 0, end: 0 };
     } catch (err) {
       setChatError(err.message || "Unable to send message.");
     } finally {
       setSending(false);
       inputRef.current?.focus();
+    }
+  };
+
+  // Start editing one of your own messages.
+  const handleStartEdit = (message) => {
+    if (
+      getId(message.sender) !== currentUserId ||
+      message.isDeletedForEveryone
+    ) {
+      return;
+    }
+
+    setEditingMessageId(message._id);
+    setEditingContent(message.content || "");
+    setOpenMessageMenuId(null);
+    setChatError("");
+  };
+
+  const handleCancelEdit = () => {
+    setEditingMessageId(null);
+    setEditingContent("");
+  };
+
+  // Save an edited message.
+  const handleSaveEdit = async (messageId) => {
+    const content = editingContent.trim();
+
+    if (!content) {
+      setChatError("Message content cannot be empty.");
+      return;
+    }
+
+    if (content.length > 5000) {
+      setChatError("Messages cannot exceed 5000 characters.");
+      return;
+    }
+
+    try {
+      setMessageActionLoading(true);
+      setChatError("");
+
+      const response = await editMessage(messageId, content);
+      const updatedMessage = getResponseMessage(response);
+
+      if (!updatedMessage?._id) {
+        throw new Error("The server did not return the updated message.");
+      }
+
+      setMessages((previous) =>
+        previous.map((message) =>
+          message._id === messageId
+            ? { ...message, ...updatedMessage }
+            : message,
+        ),
+      );
+
+      setConversations((previous) =>
+        previous.map((conversation) =>
+          conversation.lastMessage?._id === messageId
+            ? { ...conversation, lastMessage: updatedMessage }
+            : conversation,
+        ),
+      );
+
+      setEditingMessageId(null);
+      setEditingContent("");
+    } catch (err) {
+      setChatError(err.message || "Unable to edit message.");
+    } finally {
+      setMessageActionLoading(false);
+    }
+  };
+
+  // Hide a message only from the current user's chat.
+  const handleDeleteForMe = async (message) => {
+    const confirmed = window.confirm(
+      "Delete this message from your chat? The other participant will still be able to see it.",
+    );
+
+    if (!confirmed) return;
+
+    try {
+      setMessageActionLoading(true);
+      setChatError("");
+      setOpenMessageMenuId(null);
+
+      await deleteMessageForMe(message._id);
+
+      setMessages((previous) =>
+        previous.filter((item) => item._id !== message._id),
+      );
+
+      await fetchConversations();
+    } catch (err) {
+      setChatError(err.message || "Unable to delete message.");
+    } finally {
+      setMessageActionLoading(false);
+    }
+  };
+
+  // Remove a message for both participants.
+  const handleDeleteForEveryone = async (message) => {
+    if (getId(message.sender) !== currentUserId) return;
+
+    const confirmed = window.confirm(
+      "Delete this message for everyone? Both participants will see that the message was deleted.",
+    );
+
+    if (!confirmed) return;
+
+    try {
+      setMessageActionLoading(true);
+      setChatError("");
+      setOpenMessageMenuId(null);
+
+      await deleteMessageForEveryone(message._id);
+
+      setMessages((previous) =>
+        previous.map((item) =>
+          item._id === message._id
+            ? {
+                ...item,
+                content: "",
+                attachments: [],
+                isDeletedForEveryone: true,
+              }
+            : item,
+        ),
+      );
+
+      await fetchConversations();
+    } catch (err) {
+      setChatError(err.message || "Unable to delete message for everyone.");
+    } finally {
+      setMessageActionLoading(false);
     }
   };
 
@@ -795,7 +935,6 @@ function MessagesPage() {
             <h1 className="text-2xl font-bold text-slate-900 dark:text-white">
               Messages
             </h1>
-
             <p className="text-sm text-slate-500 dark:text-slate-400">
               Stay connected with your community.
             </p>
@@ -825,7 +964,6 @@ function MessagesPage() {
         </div>
       </div>
 
-      {/* Action Error */}
       {actionError && (
         <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-600 dark:border-red-900 dark:bg-red-500/10 dark:text-red-400">
           {actionError}
@@ -924,7 +1062,6 @@ function MessagesPage() {
               {!peopleLoading && peopleError && (
                 <div className="px-5 py-12 text-center">
                   <p className="text-sm text-red-500">{peopleError}</p>
-
                   <button
                     type="button"
                     onClick={fetchPeople}
@@ -1038,15 +1175,16 @@ function MessagesPage() {
                   if (!otherUser) return null;
 
                   const active = selectedConversation?._id === conversation._id;
-
                   const lastMessage = conversation.lastMessage;
-                  const lastMessageText =
-                    lastMessage?.content ||
-                    (lastMessage?.attachments?.length
-                      ? lastMessage.attachments[0].type === "image"
-                        ? "📷 Photo"
-                        : "📎 Attachment"
-                      : "Start a conversation");
+
+                  const lastMessageText = lastMessage?.isDeletedForEveryone
+                    ? "This message was deleted"
+                    : lastMessage?.content ||
+                      (lastMessage?.attachments?.length
+                        ? lastMessage.attachments[0].type === "image"
+                          ? "📷 Photo"
+                          : "📎 Attachment"
+                        : "Start a conversation");
 
                   return (
                     <button
@@ -1117,7 +1255,7 @@ function MessagesPage() {
                 </div>
               </div>
 
-              {/* Messages - independently scrollable */}
+              {/* Independently Scrollable Messages */}
               <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain bg-slate-50/70 px-4 py-5 dark:bg-slate-950/30 sm:px-6">
                 {messagesLoading && (
                   <div className="flex flex-1 items-center justify-center">
@@ -1165,8 +1303,11 @@ function MessagesPage() {
                   !chatError &&
                   messages.map((message) => {
                     const isOwnMessage =
-                      message.sender?._id?.toString() === currentUserId ||
-                      message.sender?.toString() === currentUserId;
+                      getId(message.sender) === currentUserId;
+
+                    const isDeleted = message.isDeletedForEveryone;
+                    const isEditing = editingMessageId === message._id;
+                    const menuOpen = openMessageMenuId === message._id;
 
                     return (
                       <div
@@ -1176,21 +1317,160 @@ function MessagesPage() {
                         }`}
                       >
                         <div
-                          className={`max-w-[85%] min-w-0 rounded-2xl px-4 py-3 shadow-sm sm:max-w-[70%] ${
+                          className={`relative max-w-[85%] min-w-0 rounded-2xl px-4 py-3 shadow-sm sm:max-w-[70%] ${
                             isOwnMessage
                               ? "rounded-br-md bg-blue-600 text-white"
                               : "rounded-bl-md border border-slate-200 bg-white text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
                           }`}
                         >
-                          <MessageAttachments
-                            attachments={message.attachments || []}
-                            isOwnMessage={isOwnMessage}
-                          />
+                          {/* Message Actions */}
+                          {!isDeleted && !isEditing && (
+                            <div className="mb-1 flex justify-end">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setOpenMessageMenuId((previous) =>
+                                    previous === message._id
+                                      ? null
+                                      : message._id,
+                                  )
+                                }
+                                aria-label="Message options"
+                                className={`rounded-lg p-1 transition ${
+                                  isOwnMessage
+                                    ? "text-blue-100 hover:bg-blue-500"
+                                    : "text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-700"
+                                }`}
+                              >
+                                <MoreVertical size={17} />
+                              </button>
+                            </div>
+                          )}
 
-                          {message.content && (
-                            <p className="whitespace-pre-wrap break-words text-sm leading-6">
-                              {message.content}
+                          {menuOpen && !isDeleted && (
+                            <div
+                              className={`absolute top-9 z-30 min-w-44 overflow-hidden rounded-xl border border-slate-200 bg-white py-1 shadow-xl dark:border-slate-700 dark:bg-slate-900 ${
+                                isOwnMessage ? "right-3" : "left-3"
+                              }`}
+                            >
+                              {isOwnMessage && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleStartEdit(message)}
+                                  className="flex w-full items-center gap-3 px-4 py-2.5 text-left text-sm text-slate-700 transition hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
+                                >
+                                  <Pencil size={15} />
+                                  Edit message
+                                </button>
+                              )}
+
+                              <button
+                                type="button"
+                                disabled={messageActionLoading}
+                                onClick={() => handleDeleteForMe(message)}
+                                className="flex w-full items-center gap-3 px-4 py-2.5 text-left text-sm text-slate-700 transition hover:bg-slate-100 disabled:opacity-50 dark:text-slate-200 dark:hover:bg-slate-800"
+                              >
+                                <Trash2 size={15} />
+                                Delete for me
+                              </button>
+
+                              {isOwnMessage && (
+                                <button
+                                  type="button"
+                                  disabled={messageActionLoading}
+                                  onClick={() =>
+                                    handleDeleteForEveryone(message)
+                                  }
+                                  className="flex w-full items-center gap-3 px-4 py-2.5 text-left text-sm text-red-600 transition hover:bg-red-50 disabled:opacity-50 dark:text-red-400 dark:hover:bg-red-500/10"
+                                >
+                                  <Trash2 size={15} />
+                                  Delete for everyone
+                                </button>
+                              )}
+                            </div>
+                          )}
+
+                          {/* Deleted Message Placeholder */}
+                          {isDeleted ? (
+                            <p className="py-1 text-sm italic text-slate-300">
+                              This message was deleted.
                             </p>
+                          ) : isEditing ? (
+                            /* Inline Edit Form */
+                            <div className="min-w-[220px] space-y-2">
+                              <textarea
+                                autoFocus
+                                value={editingContent}
+                                onChange={(event) =>
+                                  setEditingContent(event.target.value)
+                                }
+                                maxLength={5000}
+                                rows={Math.min(
+                                  5,
+                                  Math.max(
+                                    2,
+                                    editingContent.split("\n").length,
+                                  ),
+                                )}
+                                className="w-full resize-y rounded-lg border border-blue-300 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-blue-500"
+                              />
+
+                              <div className="flex items-center justify-end gap-2">
+                                <button
+                                  type="button"
+                                  onClick={handleCancelEdit}
+                                  disabled={messageActionLoading}
+                                  className="rounded-lg px-3 py-1.5 text-xs font-semibold text-blue-100 transition hover:bg-blue-500 disabled:opacity-50"
+                                >
+                                  Cancel
+                                </button>
+
+                                <button
+                                  type="button"
+                                  onClick={() => handleSaveEdit(message._id)}
+                                  disabled={
+                                    messageActionLoading ||
+                                    !editingContent.trim()
+                                  }
+                                  className="flex items-center gap-1.5 rounded-lg bg-white px-3 py-1.5 text-xs font-bold text-blue-600 transition hover:bg-blue-50 disabled:opacity-50"
+                                >
+                                  {messageActionLoading ? (
+                                    <LoaderCircle
+                                      size={13}
+                                      className="animate-spin"
+                                    />
+                                  ) : (
+                                    <Check size={13} />
+                                  )}
+                                  Save
+                                </button>
+                              </div>
+                            </div>
+                          ) : (
+                            <>
+                              <MessageAttachments
+                                attachments={message.attachments || []}
+                                isOwnMessage={isOwnMessage}
+                              />
+
+                              {message.content && (
+                                <p className="whitespace-pre-wrap break-words text-sm leading-6">
+                                  {message.content}
+                                </p>
+                              )}
+
+                              {message.editedAt && (
+                                <span
+                                  className={`mt-1 block text-[10px] italic ${
+                                    isOwnMessage
+                                      ? "text-blue-100"
+                                      : "text-slate-400"
+                                  }`}
+                                >
+                                  Edited
+                                </span>
+                              )}
+                            </>
                           )}
 
                           <div
@@ -1214,7 +1494,6 @@ function MessagesPage() {
                 onSubmit={handleSendMessage}
                 className="relative z-10 shrink-0 border-t border-slate-200 bg-white p-3 dark:border-slate-800 dark:bg-slate-900 sm:p-4"
               >
-                {/* Emoji Picker */}
                 {showEmojiPicker && (
                   <div
                     ref={emojiPickerRef}
@@ -1307,7 +1586,6 @@ function MessagesPage() {
                 )}
 
                 <div className="flex items-end gap-2">
-                  {/* Hidden File Input */}
                   <input
                     ref={fileInputRef}
                     type="file"
@@ -1317,7 +1595,6 @@ function MessagesPage() {
                     className="hidden"
                   />
 
-                  {/* Attachment Button */}
                   <button
                     type="button"
                     onClick={() => fileInputRef.current?.click()}
@@ -1331,7 +1608,6 @@ function MessagesPage() {
                     <Paperclip size={20} />
                   </button>
 
-                  {/* Emoji Button */}
                   <button
                     type="button"
                     onClick={() => {
@@ -1357,13 +1633,11 @@ function MessagesPage() {
                     <Smile size={21} />
                   </button>
 
-                  {/* Message Input */}
                   <textarea
                     ref={inputRef}
                     value={messageInput}
                     onChange={(event) => {
                       setMessageInput(event.target.value);
-
                       cursorPositionRef.current = {
                         start: event.target.selectionStart,
                         end: event.target.selectionEnd,
@@ -1386,7 +1660,6 @@ function MessagesPage() {
                     className="max-h-32 min-h-12 flex-1 resize-y rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-blue-500 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
                   />
 
-                  {/* Send Button */}
                   <button
                     type="submit"
                     disabled={
