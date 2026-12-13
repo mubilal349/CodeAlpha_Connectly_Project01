@@ -84,6 +84,14 @@ const userSchema = new mongoose.Schema(
         ref: "Post",
       },
     ],
+
+    // Accounts blocked by this user
+    blockedUsers: [
+      {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: "User",
+      },
+    ],
   },
   {
     timestamps: true,

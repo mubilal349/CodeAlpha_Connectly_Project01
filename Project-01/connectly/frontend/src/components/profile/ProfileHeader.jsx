@@ -12,6 +12,8 @@ import {
   UserRound,
   Clock,
   LockKeyhole,
+  Ban,
+  ShieldCheck,
 } from "lucide-react";
 
 function ProfileHeader({
@@ -19,10 +21,13 @@ function ProfileHeader({
   isOwnProfile = false,
   isFollowing = false,
   isFollowRequested = false,
+  isBlocked = false,
   onEdit,
   onFollowToggle,
+  onBlockToggle,
   onAvatarChange,
   isFollowingLoading = false,
+  isBlockingLoading = false,
   isAvatarUploading = false,
 }) {
   const avatarInputRef = useRef(null);
@@ -72,6 +77,18 @@ function ProfileHeader({
 
     onAvatarChange?.(file);
     event.target.value = "";
+  };
+
+  const handleBlockToggle = () => {
+    const confirmed = window.confirm(
+      isBlocked
+        ? `Are you sure you want to unblock ${fullName}?`
+        : `Are you sure you want to block ${fullName}? They will no longer be able to interact with you.`,
+    );
+
+    if (confirmed) {
+      onBlockToggle?.();
+    }
   };
 
   const buttonLabel = isFollowing
@@ -151,30 +168,62 @@ function ProfileHeader({
                 Edit Profile
               </button>
             ) : (
-              <button
-                type="button"
-                onClick={onFollowToggle}
-                disabled={isFollowingLoading}
-                className={`flex flex-1 items-center justify-center gap-2 rounded-xl px-5 py-2.5 text-sm font-semibold transition disabled:cursor-not-allowed disabled:opacity-60 sm:flex-none ${
-                  isFollowing
-                    ? "border border-slate-200 bg-white text-slate-700 hover:border-red-200 hover:bg-red-50 hover:text-red-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-red-500/10 dark:hover:text-red-400"
-                    : isFollowRequested
-                      ? "border border-amber-200 bg-amber-50 text-amber-700 hover:border-red-200 hover:bg-red-50 hover:text-red-600 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-400 dark:hover:border-red-500/30 dark:hover:bg-red-500/10 dark:hover:text-red-400"
-                      : "bg-blue-600 text-white shadow-sm hover:bg-blue-700"
-                }`}
-              >
-                {isFollowingLoading ? (
-                  <LoaderCircle size={16} className="animate-spin" />
-                ) : isFollowing ? (
-                  <UserCheck size={16} />
-                ) : isFollowRequested ? (
-                  <Clock size={16} />
-                ) : (
-                  <UserPlus size={16} />
-                )}
+              <>
+                {/* Follow / Following / Requested */}
+                <button
+                  type="button"
+                  onClick={onFollowToggle}
+                  disabled={
+                    isFollowingLoading || isBlockingLoading || isBlocked
+                  }
+                  className={`flex flex-1 items-center justify-center gap-2 rounded-xl px-5 py-2.5 text-sm font-semibold transition disabled:cursor-not-allowed disabled:opacity-60 sm:flex-none ${
+                    isFollowing
+                      ? "border border-slate-200 bg-white text-slate-700 hover:border-red-200 hover:bg-red-50 hover:text-red-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-red-500/10 dark:hover:text-red-400"
+                      : isFollowRequested
+                        ? "border border-amber-200 bg-amber-50 text-amber-700 hover:border-red-200 hover:bg-red-50 hover:text-red-600 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-400 dark:hover:border-red-500/30 dark:hover:bg-red-500/10 dark:hover:text-red-400"
+                        : "bg-blue-600 text-white shadow-sm hover:bg-blue-700"
+                  }`}
+                >
+                  {isFollowingLoading ? (
+                    <LoaderCircle size={16} className="animate-spin" />
+                  ) : isFollowing ? (
+                    <UserCheck size={16} />
+                  ) : isFollowRequested ? (
+                    <Clock size={16} />
+                  ) : (
+                    <UserPlus size={16} />
+                  )}
 
-                {isFollowingLoading ? "Please wait..." : buttonLabel}
-              </button>
+                  {isFollowingLoading ? "Please wait..." : buttonLabel}
+                </button>
+
+                {/* Block / Unblock */}
+                <button
+                  type="button"
+                  onClick={handleBlockToggle}
+                  disabled={isBlockingLoading || isFollowingLoading}
+                  aria-label={isBlocked ? "Unblock user" : "Block user"}
+                  className={`flex flex-1 items-center justify-center gap-2 rounded-xl border px-5 py-2.5 text-sm font-semibold transition disabled:cursor-not-allowed disabled:opacity-60 sm:flex-none ${
+                    isBlocked
+                      ? "border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-400"
+                      : "border-red-200 bg-white text-red-600 hover:bg-red-50 dark:border-red-500/30 dark:bg-slate-800 dark:text-red-400 dark:hover:bg-red-500/10"
+                  }`}
+                >
+                  {isBlockingLoading ? (
+                    <LoaderCircle size={16} className="animate-spin" />
+                  ) : isBlocked ? (
+                    <ShieldCheck size={16} />
+                  ) : (
+                    <Ban size={16} />
+                  )}
+
+                  {isBlockingLoading
+                    ? "Please wait..."
+                    : isBlocked
+                      ? "Unblock"
+                      : "Block"}
+                </button>
+              </>
             )}
           </div>
         </div>
@@ -194,12 +243,14 @@ function ProfileHeader({
               <p className="text-sm font-medium text-slate-500 dark:text-slate-400">
                 Bio
               </p>
+
               <div className="mt-2 flex items-center gap-2">
                 <span className="text-sm tracking-widest text-slate-400 dark:text-slate-500">
                   ____________________
                 </span>
                 <LockKeyhole size={14} className="text-slate-400" />
               </div>
+
               <p className="mt-1 text-xs text-slate-400 dark:text-slate-500">
                 Bio visible to approved followers only.
               </p>

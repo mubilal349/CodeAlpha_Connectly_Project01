@@ -32,6 +32,12 @@ import {
   cancelFollowRequest,
 } from "../../services/followService";
 
+import {
+  blockUser,
+  unblockUser,
+  getBlockedUsers,
+} from "../../services/blockService";
+
 import ProfileHeader from "../../components/profile/ProfileHeader";
 import ProfileStats from "../../components/profile/ProfileStats";
 import ProfileTabs from "../../components/profile/ProfileTabs";
@@ -71,6 +77,10 @@ function ProfilePage() {
   const [isFollowRequested, setIsFollowRequested] = useState(false);
   const [pendingRequestId, setPendingRequestId] = useState(null);
   const [isFollowingLoading, setIsFollowingLoading] = useState(false);
+
+  // Block / Unblock state
+  const [isBlocked, setIsBlocked] = useState(false);
+  const [isBlockingLoading, setIsBlockingLoading] = useState(false);
 
   const [successMessage, setSuccessMessage] = useState("");
 
@@ -129,6 +139,39 @@ function ProfilePage() {
     fetchProfile();
   }, [fetchProfile]);
 
+  // Load the current user's blocked accounts and check this profile.
+  useEffect(() => {
+    let isActive = true;
+
+    const checkBlockedStatus = async () => {
+      if (!profile?._id || isOwnProfile) {
+        setIsBlocked(false);
+        return;
+      }
+
+      try {
+        const response = await getBlockedUsers();
+        const blockedUsers = response?.blockedUsers || [];
+
+        const blocked = blockedUsers.some(
+          (person) => getId(person) === String(profile._id),
+        );
+
+        if (isActive) {
+          setIsBlocked(blocked);
+        }
+      } catch (err) {
+        console.error("Unable to check blocked status:", err);
+      }
+    };
+
+    checkBlockedStatus();
+
+    return () => {
+      isActive = false;
+    };
+  }, [profile?._id, isOwnProfile]);
+
   // Derive the approved following relationship.
   useEffect(() => {
     if (!profile || isOwnProfile) {
@@ -158,7 +201,7 @@ function ProfilePage() {
     let isActive = true;
 
     const loadPendingRequest = async () => {
-      if (!profile?._id || isOwnProfile || isFollowing) {
+      if (!profile?._id || isOwnProfile || isFollowing || isBlocked) {
         setIsFollowRequested(false);
         setPendingRequestId(null);
         return;
@@ -191,7 +234,7 @@ function ProfilePage() {
     return () => {
       isActive = false;
     };
-  }, [profile?._id, isOwnProfile, isFollowing]);
+  }, [profile?._id, isOwnProfile, isFollowing, isBlocked]);
 
   const handleSaveProfile = async (formData) => {
     try {
@@ -254,7 +297,7 @@ function ProfilePage() {
   };
 
   const handleFollowToggle = async () => {
-    if (!profile?._id || isFollowingLoading) return;
+    if (!profile?._id || isFollowingLoading || isBlocked) return;
 
     try {
       setIsFollowingLoading(true);
@@ -350,6 +393,52 @@ function ProfilePage() {
     }
   };
 
+  // Block or unblock the profile currently being viewed.
+  const handleBlockToggle = async () => {
+    if (!profile?._id || isOwnProfile || isBlockingLoading) return;
+
+    try {
+      setIsBlockingLoading(true);
+      setError("");
+      setSuccessMessage("");
+
+      if (isBlocked) {
+        await unblockUser(profile._id);
+
+        setIsBlocked(false);
+
+        await refreshUser();
+        await fetchProfile();
+
+        setSuccessMessage(
+          `${profile.fullName || "User"} has been unblocked successfully.`,
+        );
+      } else {
+        await blockUser(profile._id);
+
+        setIsBlocked(true);
+        setIsFollowing(false);
+        setIsFollowRequested(false);
+        setPendingRequestId(null);
+
+        await refreshUser();
+        await fetchProfile();
+
+        setSuccessMessage(
+          `${profile.fullName || "User"} has been blocked successfully.`,
+        );
+      }
+    } catch (err) {
+      setError(
+        err.response?.data?.message ||
+          err.message ||
+          `Unable to ${isBlocked ? "unblock" : "block"} this user.`,
+      );
+    } finally {
+      setIsBlockingLoading(false);
+    }
+  };
+
   const handleOpenUserList = async (type) => {
     if (!profile?._id) return;
 
@@ -399,8 +488,6 @@ function ProfilePage() {
 
       await refreshUser();
 
-      // Only mark as following when the relationship is approved.
-      // A private-account request is not an approved follow.
       if (!isAlreadyFollowing) {
         const refreshedUser = await getUserProfile(currentUser?._id);
 
@@ -568,10 +655,13 @@ function ProfilePage() {
         isOwnProfile={isOwnProfile}
         isFollowing={isFollowing}
         isFollowRequested={isFollowRequested}
+        isBlocked={isBlocked}
         onEdit={() => setIsEditModalOpen(true)}
         onFollowToggle={handleFollowToggle}
+        onBlockToggle={handleBlockToggle}
         onAvatarChange={handleAvatarChange}
         isFollowingLoading={isFollowingLoading}
+        isBlockingLoading={isBlockingLoading}
         isAvatarUploading={isAvatarUploading}
       />
 

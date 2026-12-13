@@ -3,6 +3,7 @@ import mongoose from "mongoose";
 import User from "../models/User.js";
 import Notification from "../models/Notification.js";
 import FollowRequest from "../models/FollowRequest.js";
+import { canUsersInteract } from "../utils/blockUtils.js";
 
 // Follow a user or send a follow request for a private account
 export const followUser = async (req, res) => {
@@ -30,6 +31,16 @@ export const followUser = async (req, res) => {
       return res.status(404).json({
         success: false,
         message: "User not found.",
+      });
+    }
+
+    // Prevent following users when either account has blocked the other
+    const canInteract = await canUsersInteract(currentUserId, targetUser._id);
+
+    if (!canInteract) {
+      return res.status(403).json({
+        success: false,
+        message: "You cannot follow this user.",
       });
     }
 
@@ -115,7 +126,6 @@ export const followUser = async (req, res) => {
   } catch (error) {
     console.error("Follow User Error:", error.message);
 
-    // Handle duplicate pending request index errors
     if (error.code === 11000) {
       return res.status(400).json({
         success: false,
@@ -197,12 +207,27 @@ export const unfollowUser = async (req, res) => {
 // Get follow requests received by the logged-in user
 export const getReceivedFollowRequests = async (req, res) => {
   try {
-    const requests = await FollowRequest.find({
+    const allRequests = await FollowRequest.find({
       recipient: req.user._id,
       status: "pending",
     })
-      .populate("sender", "username fullName avatar bio")
+      .populate("sender", "username fullName avatar")
       .sort({ createdAt: -1 });
+
+    const requests = (
+      await Promise.all(
+        allRequests.map(async (request) => {
+          if (!request.sender) return null;
+
+          const canInteract = await canUsersInteract(
+            req.user._id,
+            request.sender._id,
+          );
+
+          return canInteract ? request : null;
+        }),
+      )
+    ).filter(Boolean);
 
     return res.status(200).json({
       success: true,
@@ -222,12 +247,27 @@ export const getReceivedFollowRequests = async (req, res) => {
 // Get follow requests sent by the logged-in user
 export const getSentFollowRequests = async (req, res) => {
   try {
-    const requests = await FollowRequest.find({
+    const allRequests = await FollowRequest.find({
       sender: req.user._id,
       status: "pending",
     })
-      .populate("recipient", "username fullName avatar bio")
+      .populate("recipient", "username fullName avatar")
       .sort({ createdAt: -1 });
+
+    const requests = (
+      await Promise.all(
+        allRequests.map(async (request) => {
+          if (!request.recipient) return null;
+
+          const canInteract = await canUsersInteract(
+            req.user._id,
+            request.recipient._id,
+          );
+
+          return canInteract ? request : null;
+        }),
+      )
+    ).filter(Boolean);
 
     return res.status(200).json({
       success: true,
@@ -278,6 +318,17 @@ export const acceptFollowRequest = async (req, res) => {
       return res.status(404).json({
         success: false,
         message: "One of the users no longer exists.",
+      });
+    }
+
+    // Prevent accepting requests between blocked users
+    const canInteract = await canUsersInteract(sender._id, recipient._id);
+
+    if (!canInteract) {
+      return res.status(403).json({
+        success: false,
+        message:
+          "This follow request cannot be accepted because one of the users has blocked the other.",
       });
     }
 
