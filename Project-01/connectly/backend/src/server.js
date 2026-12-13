@@ -2,7 +2,10 @@ import "dotenv/config";
 
 import express from "express";
 import cors from "cors";
+import { createServer } from "http";
+
 import connectDB from "./config/db.js";
+import { initializeSocket } from "./config/socket.js";
 
 import authRoutes from "./routes/authRoutes.js";
 import userRoutes from "./routes/userRoutes.js";
@@ -16,6 +19,7 @@ import messageRoutes from "./routes/messageRoutes.js";
 import protect from "./middleware/authMiddleware.js";
 
 const app = express();
+const server = createServer(app);
 
 // Middleware
 app.use(
@@ -28,8 +32,7 @@ app.use(
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
-// Routes
-// Routes
+// API Routes
 app.use("/api/users", userRoutes);
 app.use("/api/users", followRoutes);
 app.use("/api/posts", postRoutes);
@@ -68,10 +71,14 @@ const startServer = async () => {
   try {
     await connectDB();
 
+    // Initialize Socket.IO
+    initializeSocket(server);
+
     const PORT = process.env.PORT || 5001;
 
-    app.listen(PORT, "127.0.0.1", () => {
+    server.listen(PORT, "127.0.0.1", () => {
       console.log(`Server running at http://127.0.0.1:${PORT}`);
+      console.log("Socket.IO server initialized successfully.");
     });
   } catch (error) {
     console.error("Server startup failed:", error.message);

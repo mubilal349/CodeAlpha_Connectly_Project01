@@ -9,6 +9,7 @@ import SavedPostsPage from "../pages/SavedPostsPage";
 import FriendsPage from "../pages/FriendsPage";
 import SettingsPage from "../pages/settings/SettingsPage";
 import PostDetailsPage from "../pages/PostDetailsPage";
+import MessagesPage from "../pages/messages/MessagesPage";
 
 import LoginPage from "../pages/auth/LoginPage";
 import RegisterPage from "../pages/auth/RegisterPage";
@@ -30,6 +31,7 @@ function AppRoutes() {
           <Route path="/explore" element={<ExplorePage />} />
           <Route path="/saved" element={<SavedPostsPage />} />
           <Route path="/friends" element={<FriendsPage />} />
+          <Route path="/messages" element={<MessagesPage />} />
           <Route path="/settings" element={<SettingsPage />} />
 
           <Route path="/posts/:id" element={<PostDetailsPage />} />

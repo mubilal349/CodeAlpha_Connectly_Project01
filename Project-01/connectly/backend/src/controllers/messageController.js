@@ -3,6 +3,7 @@ import mongoose from "mongoose";
 import User from "../models/User.js";
 import Conversation from "../models/Conversation.js";
 import Message from "../models/Message.js";
+import { getIO } from "../config/socket.js";
 
 // Get all conversations belonging to the logged-in user
 export const getConversations = async (req, res) => {
@@ -250,21 +251,39 @@ export const sendMessage = async (req, res) => {
       });
     }
 
+    // Save message first.
     const message = await Message.create({
       conversation: conversationId,
       sender: currentUserId,
       content: trimmedContent,
     });
 
+    // Update conversation preview.
     conversation.lastMessage = message._id;
     conversation.lastMessageAt = message.createdAt;
 
     await conversation.save();
 
+    // Populate sender information for the frontend.
     const populatedMessage = await Message.findById(message._id).populate(
       "sender",
       "username fullName avatar",
     );
+
+    // Deliver the persisted message to both participants.
+    // Socket failures must not break the successful REST response.
+    try {
+      const io = getIO();
+
+      conversation.participants.forEach((participantId) => {
+        io.to(`user:${participantId.toString()}`).emit(
+          "message:new",
+          populatedMessage,
+        );
+      });
+    } catch (socketError) {
+      console.error("Real-time message delivery error:", socketError.message);
+    }
 
     return res.status(201).json({
       success: true,

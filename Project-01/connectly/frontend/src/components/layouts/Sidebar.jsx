@@ -11,6 +11,7 @@ import {
   Plus,
   ChevronRight,
   Sparkles,
+  MessageCircle,
 } from "lucide-react";
 
 import { useAuth } from "../../context/AuthContext";
@@ -36,6 +37,12 @@ const menuItems = [
     name: "Friends",
     path: "/friends",
     icon: Users,
+  },
+
+  {
+    name: "Messages",
+    path: "/messages",
+    icon: MessageCircle,
   },
   {
     name: "Saved Posts",
