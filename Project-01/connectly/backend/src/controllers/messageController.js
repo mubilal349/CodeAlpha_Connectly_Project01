@@ -5,12 +5,29 @@ import Conversation from "../models/Conversation.js";
 import Message from "../models/Message.js";
 import { getIO } from "../config/socket.js";
 import uploadToCloudinary from "../services/cloudinaryService.js";
+import { canUsersInteract } from "../utils/blockUtils.js";
 
 // Check whether a user belongs to a conversation.
 const isConversationParticipant = (conversation, userId) => {
   return conversation.participants.some(
     (participant) => participant.toString() === userId.toString(),
   );
+};
+
+// Get the other participant in a private conversation.
+const getOtherParticipantId = (conversation, userId) => {
+  return conversation.participants.find(
+    (participant) => participant.toString() !== userId.toString(),
+  );
+};
+
+// Check whether the current user can interact with the other participant.
+const canAccessConversation = async (conversation, userId) => {
+  const otherParticipantId = getOtherParticipantId(conversation, userId);
+
+  if (!otherParticipantId) return true;
+
+  return canUsersInteract(userId, otherParticipantId);
 };
 
 // Emit an event to all participants in a conversation.
@@ -44,9 +61,30 @@ export const getConversations = async (req, res) => {
       })
       .sort({ lastMessageAt: -1, updatedAt: -1 });
 
+    // Hide conversations where either participant has blocked the other.
+    const accessibleConversations = [];
+
+    for (const conversation of conversations) {
+      const otherParticipantId = getOtherParticipantId(
+        conversation,
+        currentUserId,
+      );
+
+      if (!otherParticipantId) continue;
+
+      const canInteract = await canUsersInteract(
+        currentUserId,
+        otherParticipantId,
+      );
+
+      if (canInteract) {
+        accessibleConversations.push(conversation);
+      }
+    }
+
     // A message deleted for me should not appear in my conversation preview.
     await Promise.all(
-      conversations.map(async (conversation) => {
+      accessibleConversations.map(async (conversation) => {
         const lastMessage = conversation.lastMessage;
 
         if (
@@ -71,8 +109,8 @@ export const getConversations = async (req, res) => {
 
     return res.status(200).json({
       success: true,
-      count: conversations.length,
-      conversations,
+      count: accessibleConversations.length,
+      conversations: accessibleConversations,
     });
   } catch (error) {
     console.error("Get Conversations Error:", error.message);
@@ -110,6 +148,16 @@ export const createOrGetConversation = async (req, res) => {
       return res.status(404).json({
         success: false,
         message: "User not found.",
+      });
+    }
+
+    // Block messaging if either user has blocked the other.
+    const canInteract = await canUsersInteract(currentUserId, targetUser._id);
+
+    if (!canInteract) {
+      return res.status(403).json({
+        success: false,
+        message: "You cannot message this user because a block is active.",
       });
     }
 
@@ -200,13 +248,19 @@ export const getMessages = async (req, res) => {
       });
     }
 
+    if (!(await canAccessConversation(conversation, currentUserId))) {
+      return res.status(403).json({
+        success: false,
+        message: "This conversation is unavailable because a block is active.",
+      });
+    }
+
     const page = Math.max(1, Number.parseInt(req.query.page, 10) || 1);
     const limit = Math.min(
       50,
       Math.max(1, Number.parseInt(req.query.limit, 10) || 30),
     );
 
-    // Hide messages deleted for this particular user.
     const messageFilter = {
       conversation: conversationId,
       deletedFor: { $ne: currentUserId },
@@ -290,6 +344,14 @@ export const sendMessage = async (req, res) => {
       return res.status(403).json({
         success: false,
         message: "You are not allowed to send messages here.",
+      });
+    }
+
+    // Check the block relationship before uploading any attachments.
+    if (!(await canAccessConversation(conversation, currentUserId))) {
+      return res.status(403).json({
+        success: false,
+        message: "You cannot send messages because a block is active.",
       });
     }
 
@@ -443,6 +505,13 @@ export const editMessage = async (req, res) => {
       });
     }
 
+    if (!(await canAccessConversation(conversation, currentUserId))) {
+      return res.status(403).json({
+        success: false,
+        message: "You cannot edit messages because a block is active.",
+      });
+    }
+
     message.content = content;
     message.editedAt = new Date();
 
@@ -520,7 +589,6 @@ export const deleteMessageForMe = async (req, res) => {
       { $addToSet: { deletedFor: currentUserId } },
     );
 
-    // Notify only this user's connected devices.
     try {
       getIO()
         .to(`user:${currentUserId.toString()}`)
@@ -543,7 +611,7 @@ export const deleteMessageForMe = async (req, res) => {
 
     return res.status(500).json({
       success: false,
-      message: "Server error while deleting message.",
+      message: "Server error while deleting this message.",
     });
   }
 };
@@ -601,7 +669,6 @@ export const deleteMessageForEveryone = async (req, res) => {
       });
     }
 
-    // Keep the document so both participants can see a deletion notice.
     message.isDeletedForEveryone = true;
     message.content = "";
     message.attachments = [];
@@ -609,8 +676,6 @@ export const deleteMessageForEveryone = async (req, res) => {
 
     await message.save();
 
-    // If this was the conversation's latest message, keep its reference.
-    // The frontend can display the deleted-message placeholder.
     emitToParticipants(conversation, "message:updated", {
       ...message.toObject(),
       conversation: conversation._id,
@@ -661,6 +726,13 @@ export const markMessagesAsRead = async (req, res) => {
       return res.status(403).json({
         success: false,
         message: "You are not allowed to access this conversation.",
+      });
+    }
+
+    if (!(await canAccessConversation(conversation, currentUserId))) {
+      return res.status(403).json({
+        success: false,
+        message: "This conversation is unavailable because a block is active.",
       });
     }
 
