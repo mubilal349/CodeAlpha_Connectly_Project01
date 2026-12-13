@@ -11,6 +11,7 @@ import {
 
 import protect from "../middleware/authMiddleware.js";
 import upload from "../middleware/uploadMiddleware.js";
+import optionalAuth from "../middleware/optionalAuthMiddleware.js";
 
 const router = express.Router();
 
@@ -30,6 +31,6 @@ router.post("/avatar", protect, upload.single("avatar"), uploadAvatar);
 router.get("/search", protect, searchUsers);
 
 // Get public user profile
-router.get("/:userId", getUserProfile);
+router.get("/:userId", optionalAuth, getUserProfile);
 
 export default router;

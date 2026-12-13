@@ -8,6 +8,7 @@ import {
 } from "../controllers/commentController.js";
 
 import protect from "../middleware/authMiddleware.js";
+import optionalAuth from "../middleware/optionalAuthMiddleware.js";
 
 const router = express.Router();
 
@@ -15,7 +16,7 @@ const router = express.Router();
 router.post("/:postId", protect, createComment);
 
 // Get comments for a post
-router.get("/:postId", getCommentsByPost);
+router.get("/:postId", optionalAuth, getCommentsByPost);
 
 // Update a comment
 router.put("/edit/:commentId", protect, updateComment);

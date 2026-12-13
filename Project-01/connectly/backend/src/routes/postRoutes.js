@@ -15,11 +15,12 @@ import {
 
 import protect from "../middleware/authMiddleware.js";
 import upload from "../middleware/uploadMiddleware.js";
+import optionalAuth from "../middleware/optionalAuthMiddleware.js";
 
 const router = express.Router();
 
 // Public routes
-router.get("/", getAllPosts);
+router.get("/", optionalAuth, getAllPosts);
 
 // Protected saved-post routes
 router.get("/saved", protect, getSavedPosts);
@@ -27,7 +28,7 @@ router.post("/:id/save", protect, savePost);
 router.delete("/:id/save", protect, unsavePost);
 
 // Public single-post route
-router.get("/:id", getPostById);
+router.get("/:id", optionalAuth, getPostById);
 
 // Protected post routes
 router.post("/", protect, upload.single("image"), createPost);

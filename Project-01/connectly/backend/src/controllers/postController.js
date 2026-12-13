@@ -3,6 +3,7 @@ import Post from "../models/Post.js";
 import User from "../models/User.js";
 import Notification from "../models/Notification.js";
 import uploadToCloudinary from "../services/cloudinaryService.js";
+import { canViewUserContent } from "../utils/privacyUtils.js";
 
 const validatePostInput = ({ content, image }) => {
   if (content !== undefined && typeof content !== "string") {
@@ -112,16 +113,38 @@ export const createPost = async (req, res) => {
   }
 };
 
-// Fetch all posts
+// Get all posts that the current viewer is allowed to access
 export const getAllPosts = async (req, res) => {
   try {
-    const posts = await Post.find()
+    const visibilityConditions = [{ isPrivate: { $ne: true } }];
+
+    // Authenticated users can also see their own posts
+    // and posts from private accounts that follow them.
+    if (req.user?._id) {
+      visibilityConditions.push(
+        { _id: req.user._id },
+        { followers: req.user._id },
+      );
+    }
+
+    const allowedUsers = await User.find({
+      $or: visibilityConditions,
+    })
+      .select("_id")
+      .lean();
+
+    const allowedAuthorIds = allowedUsers.map((user) => user._id);
+
+    const posts = await Post.find({
+      author: { $in: allowedAuthorIds },
+    })
       .populate("author", "username fullName avatar")
       .populate("likes", "username fullName avatar")
-      .sort({ createdAt: -1, _id: -1 });
+      .sort({ createdAt: -1 });
 
     return res.status(200).json({
       success: true,
+      message: "Posts retrieved successfully!",
       count: posts.length,
       posts,
     });
@@ -135,7 +158,7 @@ export const getAllPosts = async (req, res) => {
   }
 };
 
-// Fetch a single post by ID
+// Get a single post by ID with privacy enforcement
 export const getPostById = async (req, res) => {
   try {
     const { id } = req.params;
@@ -147,9 +170,7 @@ export const getPostById = async (req, res) => {
       });
     }
 
-    const post = await Post.findById(id)
-      .populate("author", "username fullName avatar")
-      .populate("likes", "username fullName avatar");
+    const post = await Post.findById(id);
 
     if (!post) {
       return res.status(404).json({
@@ -158,8 +179,29 @@ export const getPostById = async (req, res) => {
       });
     }
 
+    const access = await canViewUserContent(req.user?._id || null, post.author);
+
+    if (!access.allowed) {
+      return res.status(403).json({
+        success: false,
+        message: access.reason,
+      });
+    }
+
+    await post.populate([
+      {
+        path: "author",
+        select: "username fullName avatar",
+      },
+      {
+        path: "likes",
+        select: "username fullName avatar",
+      },
+    ]);
+
     return res.status(200).json({
       success: true,
+      message: "Post retrieved successfully!",
       post,
     });
   } catch (error) {
@@ -341,6 +383,7 @@ export const deletePost = async (req, res) => {
 };
 
 // Like a post
+
 export const likePost = async (req, res) => {
   try {
     const { id } = req.params;
@@ -350,6 +393,26 @@ export const likePost = async (req, res) => {
       return res.status(400).json({
         success: false,
         message: "Invalid post ID.",
+      });
+    }
+
+    // Find the post before attempting to like it.
+    const existingPost = await Post.findById(id);
+
+    if (!existingPost) {
+      return res.status(404).json({
+        success: false,
+        message: "Post not found.",
+      });
+    }
+
+    // Check whether the authenticated user can access this post.
+    const access = await canViewUserContent(userId, existingPost.author);
+
+    if (!access.allowed) {
+      return res.status(403).json({
+        success: false,
+        message: access.reason,
       });
     }
 
@@ -365,15 +428,6 @@ export const likePost = async (req, res) => {
     );
 
     if (!post) {
-      const existingPost = await Post.findById(id);
-
-      if (!existingPost) {
-        return res.status(404).json({
-          success: false,
-          message: "Post not found.",
-        });
-      }
-
       return res.status(200).json({
         success: true,
         message: "You have already liked this post.",
@@ -416,6 +470,7 @@ export const likePost = async (req, res) => {
 };
 
 // Unlike a post
+
 export const unlikePost = async (req, res) => {
   try {
     const { id } = req.params;
@@ -428,13 +483,7 @@ export const unlikePost = async (req, res) => {
       });
     }
 
-    const post = await Post.findByIdAndUpdate(
-      id,
-      { $pull: { likes: userId } },
-      { new: true },
-    )
-      .populate("author", "username fullName avatar")
-      .populate("likes", "username fullName avatar");
+    const post = await Post.findById(id);
 
     if (!post) {
       return res.status(404).json({
@@ -443,10 +492,26 @@ export const unlikePost = async (req, res) => {
       });
     }
 
+    // Allow users to remove their like even after losing access.
+    await Post.updateOne({ _id: id }, { $pull: { likes: userId } });
+
+    const access = await canViewUserContent(userId, post.author);
+
+    if (!access.allowed) {
+      return res.status(200).json({
+        success: true,
+        message: "Post unliked successfully!",
+      });
+    }
+
+    const updatedPost = await Post.findById(id)
+      .populate("author", "username fullName avatar")
+      .populate("likes", "username fullName avatar");
+
     return res.status(200).json({
       success: true,
       message: "Post unliked successfully!",
-      post,
+      post: updatedPost,
     });
   } catch (error) {
     console.error("Unlike Post Error:", error.message);
@@ -459,6 +524,7 @@ export const unlikePost = async (req, res) => {
 };
 
 // Save a post
+
 export const savePost = async (req, res) => {
   try {
     const { id } = req.params;
@@ -477,6 +543,16 @@ export const savePost = async (req, res) => {
       return res.status(404).json({
         success: false,
         message: "Post not found.",
+      });
+    }
+
+    // Check whether the user can access this post.
+    const access = await canViewUserContent(userId, post.author);
+
+    if (!access.allowed) {
+      return res.status(403).json({
+        success: false,
+        message: access.reason,
       });
     }
 
@@ -545,6 +621,7 @@ export const unsavePost = async (req, res) => {
 };
 
 // Get saved posts
+
 export const getSavedPosts = async (req, res) => {
   try {
     const user = await User.findById(req.user._id)
@@ -571,7 +648,18 @@ export const getSavedPosts = async (req, res) => {
     }
 
     // Remove deleted posts and show recently saved posts first.
-    const posts = user.savedPosts.filter(Boolean).reverse();
+    const savedPosts = user.savedPosts.filter(Boolean).reverse();
+
+    // Keep only posts the current user is still allowed to access.
+    const accessResults = await Promise.all(
+      savedPosts.map((post) =>
+        canViewUserContent(req.user._id, post.author._id),
+      ),
+    );
+
+    const posts = savedPosts.filter(
+      (post, index) => accessResults[index].allowed,
+    );
 
     return res.status(200).json({
       success: true,

@@ -1,6 +1,7 @@
 import mongoose from "mongoose";
 import Comment from "../models/Comment.js";
 import Post from "../models/Post.js";
+import { canViewUserContent } from "../utils/privacyUtils.js";
 import Notification from "../models/Notification.js";
 
 // Create a new comment
@@ -38,6 +39,15 @@ export const createComment = async (req, res) => {
       return res.status(404).json({
         success: false,
         message: "Post not found.",
+      });
+    }
+
+    const access = await canViewUserContent(req.user._id, post.author);
+
+    if (!access.allowed) {
+      return res.status(403).json({
+        success: false,
+        message: access.reason,
       });
     }
 
@@ -109,6 +119,15 @@ export const getCommentsByPost = async (req, res) => {
       });
     }
 
+    const access = await canViewUserContent(req.user?._id || null, post.author);
+
+    if (!access.allowed) {
+      return res.status(403).json({
+        success: false,
+        message: access.reason,
+      });
+    }
+
     const comments = await Comment.find({ post: postId })
       .populate("author", "username fullName avatar")
       .sort({ createdAt: -1 });
@@ -163,6 +182,24 @@ export const updateComment = async (req, res) => {
       return res.status(404).json({
         success: false,
         message: "Comment not found.",
+      });
+    }
+
+    const post = await Post.findById(comment.post);
+
+    if (!post) {
+      return res.status(404).json({
+        success: false,
+        message: "Post not found.",
+      });
+    }
+
+    const access = await canViewUserContent(req.user._id, post.author);
+
+    if (!access.allowed) {
+      return res.status(403).json({
+        success: false,
+        message: access.reason,
       });
     }
 

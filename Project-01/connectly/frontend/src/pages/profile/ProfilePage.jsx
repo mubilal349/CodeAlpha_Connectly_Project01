@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
+
 import {
   Users,
   UserRound,
@@ -10,6 +11,8 @@ import {
   AlertCircle,
   UserPlus,
   UserCheck,
+  LockKeyhole,
+  Clock,
 } from "lucide-react";
 
 import { useAuth } from "../../context/AuthContext";
@@ -25,6 +28,8 @@ import {
   unfollowUser,
   getFollowers,
   getFollowing,
+  getSentFollowRequests,
+  cancelFollowRequest,
 } from "../../services/followService";
 
 import ProfileHeader from "../../components/profile/ProfileHeader";
@@ -32,6 +37,19 @@ import ProfileStats from "../../components/profile/ProfileStats";
 import ProfileTabs from "../../components/profile/ProfileTabs";
 import ProfilePostList from "../../components/profile/ProfilePostList";
 import EditProfileModal from "../../components/profile/EditProfileModal";
+
+const getId = (value) => {
+  if (!value) return null;
+  return String(value?._id || value?.id || value);
+};
+
+const getRequestList = (response) => {
+  return response?.requests || response?.followRequests || [];
+};
+
+const getRequestRecipientId = (request) => {
+  return getId(request?.recipient || request?.receiver || request?.targetUser);
+};
 
 function ProfilePage() {
   const { userId } = useParams();
@@ -50,6 +68,8 @@ function ProfilePage() {
   const [isAvatarUploading, setIsAvatarUploading] = useState(false);
 
   const [isFollowing, setIsFollowing] = useState(false);
+  const [isFollowRequested, setIsFollowRequested] = useState(false);
+  const [pendingRequestId, setPendingRequestId] = useState(null);
   const [isFollowingLoading, setIsFollowingLoading] = useState(false);
 
   const [successMessage, setSuccessMessage] = useState("");
@@ -68,7 +88,7 @@ function ProfilePage() {
     if (!targetId) {
       setError("Unable to identify this user.");
       setIsLoading(false);
-      return;
+      return null;
     }
 
     try {
@@ -90,34 +110,88 @@ function ProfilePage() {
           : profileData.email || "",
         posts: profileData.posts || [],
       });
+
+      return profileData;
     } catch (err) {
       setError(
         err.response?.data?.message || err.message || "Unable to load profile.",
       );
+
       setProfile(null);
+      return null;
     } finally {
       setIsLoading(false);
     }
   }, [userId, currentUser?._id, currentUser?.email, isOwnProfile]);
 
+  // Load the profile.
   useEffect(() => {
     fetchProfile();
   }, [fetchProfile]);
 
+  // Derive the approved following relationship.
   useEffect(() => {
     if (!profile || isOwnProfile) {
       setIsFollowing(false);
+      setIsFollowRequested(false);
+      setPendingRequestId(null);
       return;
     }
 
     const followingList = currentUser?.following || [];
 
-    setIsFollowing(
-      followingList.some(
-        (item) => String(item?._id || item) === String(profile._id),
-      ),
+    const following = Boolean(
+      profile.isFollowing ||
+      followingList.some((item) => getId(item) === String(profile._id)),
     );
+
+    setIsFollowing(following);
+
+    if (following) {
+      setIsFollowRequested(false);
+      setPendingRequestId(null);
+    }
   }, [profile, currentUser?.following, isOwnProfile]);
+
+  // Detect an outgoing pending request for this profile.
+  useEffect(() => {
+    let isActive = true;
+
+    const loadPendingRequest = async () => {
+      if (!profile?._id || isOwnProfile || isFollowing) {
+        setIsFollowRequested(false);
+        setPendingRequestId(null);
+        return;
+      }
+
+      try {
+        const response = await getSentFollowRequests();
+        const requests = getRequestList(response);
+
+        const pendingRequest = requests.find((request) => {
+          const recipientId = getRequestRecipientId(request);
+
+          return (
+            recipientId === String(profile._id) &&
+            (!request.status || request.status === "pending")
+          );
+        });
+
+        if (!isActive) return;
+
+        setIsFollowRequested(Boolean(pendingRequest));
+        setPendingRequestId(pendingRequest?._id || pendingRequest?.id || null);
+      } catch (err) {
+        console.error("Unable to load outgoing follow requests:", err);
+      }
+    };
+
+    loadPendingRequest();
+
+    return () => {
+      isActive = false;
+    };
+  }, [profile?._id, isOwnProfile, isFollowing]);
 
   const handleSaveProfile = async (formData) => {
     try {
@@ -136,6 +210,7 @@ function ProfilePage() {
       }));
 
       await refreshUser();
+
       setIsEditModalOpen(false);
       setSuccessMessage("Your profile was updated successfully.");
 
@@ -188,20 +263,82 @@ function ProfilePage() {
 
       if (isFollowing) {
         await unfollowUser(profile._id);
+
         setIsFollowing(false);
-      } else {
-        await followUser(profile._id);
-        setIsFollowing(true);
+        setIsFollowRequested(false);
+        setPendingRequestId(null);
+
+        await refreshUser();
+        await fetchProfile();
+
+        setSuccessMessage("You unfollowed this user.");
+        return;
       }
 
-      await refreshUser();
-      await fetchProfile();
+      if (isFollowRequested) {
+        if (!pendingRequestId) {
+          const response = await getSentFollowRequests();
+          const requests = getRequestList(response);
 
-      setSuccessMessage(
-        isFollowing
-          ? "You unfollowed this user."
-          : "You are now following this user.",
-      );
+          const pendingRequest = requests.find(
+            (request) =>
+              getRequestRecipientId(request) === String(profile._id) &&
+              (!request.status || request.status === "pending"),
+          );
+
+          const requestId = pendingRequest?._id || pendingRequest?.id;
+
+          if (!requestId) {
+            throw new Error(
+              "Unable to find your pending request. Please refresh the page.",
+            );
+          }
+
+          await cancelFollowRequest(requestId);
+        } else {
+          await cancelFollowRequest(pendingRequestId);
+        }
+
+        setIsFollowRequested(false);
+        setPendingRequestId(null);
+
+        setSuccessMessage("Follow request cancelled.");
+        return;
+      }
+
+      await followUser(profile._id);
+
+      await refreshUser();
+
+      const updatedProfile = await fetchProfile();
+
+      const nowFollowing = Boolean(updatedProfile?.isFollowing);
+
+      setIsFollowing(nowFollowing);
+
+      if (nowFollowing) {
+        setIsFollowRequested(false);
+        setPendingRequestId(null);
+        setSuccessMessage("You are now following this user.");
+      } else {
+        const response = await getSentFollowRequests();
+        const requests = getRequestList(response);
+
+        const pendingRequest = requests.find(
+          (request) =>
+            getRequestRecipientId(request) === String(profile._id) &&
+            (!request.status || request.status === "pending"),
+        );
+
+        setIsFollowRequested(Boolean(pendingRequest));
+        setPendingRequestId(pendingRequest?._id || pendingRequest?.id || null);
+
+        setSuccessMessage(
+          pendingRequest
+            ? "Your follow request has been sent."
+            : "Your follow action was completed.",
+        );
+      }
     } catch (err) {
       setError(
         err.response?.data?.message ||
@@ -247,7 +384,7 @@ function ProfilePage() {
     const personId = String(person._id);
 
     const isAlreadyFollowing = (currentUser?.following || []).some(
-      (item) => String(item?._id || item) === personId,
+      (item) => getId(item) === personId,
     );
 
     try {
@@ -262,19 +399,40 @@ function ProfilePage() {
 
       await refreshUser();
 
-      // Update the relationship locally without reloading the list.
-      setPeople((previous) =>
-        previous.map((item) =>
-          String(item._id) === personId
-            ? {
-                ...item,
-                _connectlyFollowed: !isAlreadyFollowing,
-              }
-            : item,
-        ),
-      );
+      // Only mark as following when the relationship is approved.
+      // A private-account request is not an approved follow.
+      if (!isAlreadyFollowing) {
+        const refreshedUser = await getUserProfile(currentUser?._id);
 
-      // Update the profile statistics immediately.
+        const followingList = refreshedUser?.user?.following || [];
+
+        const isNowFollowing = followingList.some(
+          (item) => getId(item) === personId,
+        );
+
+        setPeople((previous) =>
+          previous.map((item) =>
+            String(item._id) === personId
+              ? {
+                  ...item,
+                  _connectlyFollowed: isNowFollowing,
+                }
+              : item,
+          ),
+        );
+      } else {
+        setPeople((previous) =>
+          previous.map((item) =>
+            String(item._id) === personId
+              ? {
+                  ...item,
+                  _connectlyFollowed: false,
+                }
+              : item,
+          ),
+        );
+      }
+
       if (isOwnProfile) {
         setProfile((previous) => {
           if (!previous) return previous;
@@ -325,6 +483,7 @@ function ProfilePage() {
     return (
       <div className="flex min-h-[60vh] flex-col items-center justify-center">
         <LoaderCircle size={38} className="animate-spin text-blue-600" />
+
         <p className="mt-4 text-sm font-medium text-slate-500 dark:text-slate-400">
           Loading profile...
         </p>
@@ -336,12 +495,15 @@ function ProfilePage() {
     return (
       <div className="flex min-h-[50vh] flex-col items-center justify-center rounded-2xl border border-slate-200 bg-white p-8 text-center dark:border-slate-800 dark:bg-slate-900">
         <AlertCircle size={40} className="text-red-500" />
+
         <h2 className="mt-4 text-xl font-bold text-slate-900 dark:text-white">
           Profile unavailable
         </h2>
+
         <p className="mt-2 text-sm text-slate-500 dark:text-slate-400">
           {error || "This profile could not be found."}
         </p>
+
         <button
           type="button"
           onClick={() => navigate("/feed")}
@@ -353,15 +515,19 @@ function ProfilePage() {
     );
   }
 
+  const canViewPosts = isOwnProfile || profile.canViewPosts !== false;
+
   return (
     <div className="mx-auto w-full max-w-4xl space-y-6 pb-10">
       <div>
         <p className="text-sm font-medium text-blue-600 dark:text-blue-400">
           Connectly Community
         </p>
+
         <h1 className="mt-1 text-2xl font-bold text-slate-900 dark:text-white sm:text-3xl">
           {isOwnProfile ? "My Profile" : "User Profile"}
         </h1>
+
         <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
           {isOwnProfile
             ? "Manage your identity and see what you've shared."
@@ -372,6 +538,7 @@ function ProfilePage() {
       {successMessage && (
         <div className="flex items-center justify-between gap-3 rounded-xl border border-green-200 bg-green-50 px-4 py-3 text-sm font-medium text-green-700 dark:border-green-500/20 dark:bg-green-500/10 dark:text-green-400">
           <span>{successMessage}</span>
+
           <button
             type="button"
             onClick={() => setSuccessMessage("")}
@@ -385,6 +552,7 @@ function ProfilePage() {
       {error && (
         <div className="flex items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-600 dark:border-red-500/20 dark:bg-red-500/10 dark:text-red-400">
           <span>{error}</span>
+
           <button
             type="button"
             onClick={() => setError("")}
@@ -399,6 +567,7 @@ function ProfilePage() {
         user={profile}
         isOwnProfile={isOwnProfile}
         isFollowing={isFollowing}
+        isFollowRequested={isFollowRequested}
         onEdit={() => setIsEditModalOpen(true)}
         onFollowToggle={handleFollowToggle}
         onAvatarChange={handleAvatarChange}
@@ -416,20 +585,54 @@ function ProfilePage() {
 
       <ProfileTabs activeTab={activeTab} onTabChange={setActiveTab} />
 
-      {activeTab === "posts" && (
-        <ProfilePostList
-          posts={profile.posts || []}
-          isLoading={false}
-          onPostDeleted={handlePostDeleted}
-        />
-      )}
+      {/* Posts Tab */}
+      {activeTab === "posts" &&
+        (canViewPosts ? (
+          <ProfilePostList
+            posts={profile.posts || []}
+            isLoading={false}
+            onPostDeleted={handlePostDeleted}
+          />
+        ) : (
+          <div className="flex flex-col items-center rounded-2xl border border-slate-200 bg-white px-6 py-12 text-center shadow-sm dark:border-slate-800 dark:bg-slate-900 sm:py-16">
+            <div className="flex h-20 w-20 items-center justify-center rounded-full bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-300">
+              <LockKeyhole size={34} />
+            </div>
 
+            <h2 className="mt-5 text-xl font-bold text-slate-900 dark:text-white">
+              This Account is Private
+            </h2>
+
+            <p className="mt-2 max-w-md text-sm leading-6 text-slate-500 dark:text-slate-400">
+              Follow this account to see their photos, posts, and updates. Once
+              your follow request is approved, their posts will become visible
+              here.
+            </p>
+
+            <div className="mt-6 flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-4 py-2.5 text-sm font-semibold text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300">
+              {isFollowRequested ? (
+                <>
+                  <Clock size={17} />
+                  Follow request pending
+                </>
+              ) : (
+                <>
+                  <UserPlus size={17} />
+                  Follow to see posts
+                </>
+              )}
+            </div>
+          </div>
+        ))}
+
+      {/* About Tab */}
       {activeTab === "about" && (
         <div className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900 sm:p-6">
           <div>
             <h2 className="text-lg font-bold text-slate-900 dark:text-white">
               About {isOwnProfile ? "Me" : profile.fullName}
             </h2>
+
             <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
               Personal information and account details.
             </p>
@@ -441,8 +644,10 @@ function ProfilePage() {
                 size={19}
                 className="mt-0.5 text-blue-600 dark:text-blue-400"
               />
+
               <div>
                 <p className="text-xs font-medium text-slate-400">Full Name</p>
+
                 <p className="mt-1 text-sm font-semibold text-slate-800 dark:text-slate-200">
                   {profile.fullName || "Not provided"}
                 </p>
@@ -454,8 +659,10 @@ function ProfilePage() {
                 size={19}
                 className="mt-0.5 text-blue-600 dark:text-blue-400"
               />
+
               <div>
                 <p className="text-xs font-medium text-slate-400">Username</p>
+
                 <p className="mt-1 text-sm font-semibold text-slate-800 dark:text-slate-200">
                   @{profile.username}
                 </p>
@@ -468,10 +675,12 @@ function ProfilePage() {
                   size={19}
                   className="mt-0.5 text-blue-600 dark:text-blue-400"
                 />
+
                 <div>
                   <p className="text-xs font-medium text-slate-400">
                     Email Address
                   </p>
+
                   <p className="mt-1 break-all text-sm font-semibold text-slate-800 dark:text-slate-200">
                     {profile.email}
                   </p>
@@ -484,10 +693,12 @@ function ProfilePage() {
                 size={19}
                 className="mt-0.5 text-blue-600 dark:text-blue-400"
               />
+
               <div>
                 <p className="text-xs font-medium text-slate-400">
                   Joined Connectly
                 </p>
+
                 <p className="mt-1 text-sm font-semibold text-slate-800 dark:text-slate-200">
                   {profile.createdAt
                     ? new Date(profile.createdAt).toLocaleDateString(
@@ -505,6 +716,7 @@ function ProfilePage() {
 
             <div>
               <p className="text-xs font-medium text-slate-400">Bio</p>
+
               <p className="mt-2 whitespace-pre-wrap text-sm leading-7 text-slate-600 dark:text-slate-300">
                 {profile.bio || "No bio added yet."}
               </p>
@@ -521,6 +733,7 @@ function ProfilePage() {
         isSaving={isSaving}
       />
 
+      {/* Followers / Following Modal */}
       {listType && (
         <div
           className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm"
@@ -544,6 +757,7 @@ function ProfilePage() {
                 >
                   {listType}
                 </h2>
+
                 <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
                   {people.length} {people.length === 1 ? "account" : "accounts"}
                 </p>
@@ -583,7 +797,7 @@ function ProfilePage() {
                       typeof person._connectlyFollowed === "boolean"
                         ? person._connectlyFollowed
                         : (currentUser?.following || []).some(
-                            (item) => String(item?._id || item) === personId,
+                            (item) => getId(item) === personId,
                           );
 
                     const isButtonLoading = loadingPersonId === personId;
@@ -616,6 +830,7 @@ function ProfilePage() {
                             <p className="truncate text-sm font-semibold text-slate-900 dark:text-white">
                               {person.fullName || person.username}
                             </p>
+
                             <p className="truncate text-xs text-slate-500 dark:text-slate-400">
                               @{person.username}
                             </p>
@@ -665,6 +880,7 @@ function ProfilePage() {
                     size={32}
                     className="mx-auto text-slate-300 dark:text-slate-600"
                   />
+
                   <p className="mt-3 text-sm font-medium text-slate-500 dark:text-slate-400">
                     No {listType} found.
                   </p>

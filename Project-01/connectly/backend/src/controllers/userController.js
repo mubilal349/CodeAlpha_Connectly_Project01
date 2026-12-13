@@ -3,6 +3,7 @@ import User from "../models/User.js";
 import Post from "../models/Post.js";
 import uploadToCloudinary from "../services/cloudinaryService.js";
 import cloudinary from "../config/cloudinary.js";
+import { canViewUserContent } from "../utils/privacyUtils.js";
 
 // Get logged-in user's profile
 export const getCurrentUser = async (req, res) => {
@@ -58,10 +59,27 @@ export const getUserProfile = async (req, res) => {
       });
     }
 
-    const posts = await Post.find({ author: userId })
-      .populate("author", "username fullName avatar")
-      .populate("likes", "username fullName avatar")
-      .sort({ createdAt: -1, _id: -1 });
+    const viewerId = req.user?._id || null;
+
+    const access = await canViewUserContent(viewerId, user._id);
+
+    let posts = [];
+
+    if (access.allowed) {
+      posts = await Post.find({ author: userId })
+        .populate("author", "username fullName avatar")
+        .populate("likes", "username fullName avatar")
+        .sort({ createdAt: -1, _id: -1 });
+    }
+
+    const isOwner = viewerId?.toString() === user._id.toString();
+
+    const isFollowing = Boolean(
+      viewerId &&
+      user.followers.some(
+        (followerId) => followerId.toString() === viewerId.toString(),
+      ),
+    );
 
     const profile = {
       _id: user._id,
@@ -73,7 +91,10 @@ export const getUserProfile = async (req, res) => {
       createdAt: user.createdAt,
       followersCount: user.followers.length,
       followingCount: user.following.length,
-      postsCount: posts.length,
+      isOwner,
+      isFollowing,
+      canViewPosts: access.allowed,
+      postsCount: access.allowed ? posts.length : 0,
       posts,
     };
 

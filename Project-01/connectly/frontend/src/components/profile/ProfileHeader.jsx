@@ -10,12 +10,14 @@ import {
   LoaderCircle,
   Sparkles,
   UserRound,
+  Clock,
 } from "lucide-react";
 
 function ProfileHeader({
   user,
   isOwnProfile = false,
   isFollowing = false,
+  isFollowRequested = false,
   onEdit,
   onFollowToggle,
   onAvatarChange,
@@ -71,6 +73,12 @@ function ProfileHeader({
     event.target.value = "";
   };
 
+  const buttonLabel = isFollowing
+    ? "Following"
+    : isFollowRequested
+      ? "Requested"
+      : "Follow";
+
   return (
     <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900">
       {/* Cover Section */}
@@ -88,7 +96,6 @@ function ProfileHeader({
 
       {/* Profile Information */}
       <div className="px-4 pb-5 sm:px-6 sm:pb-6">
-        {/* Avatar and Actions */}
         <div className="-mt-14 flex flex-col gap-4 sm:-mt-16 sm:flex-row sm:items-end sm:justify-between">
           {/* Avatar */}
           <div className="relative w-fit">
@@ -150,18 +157,22 @@ function ProfileHeader({
                 className={`flex flex-1 items-center justify-center gap-2 rounded-xl px-5 py-2.5 text-sm font-semibold transition disabled:cursor-not-allowed disabled:opacity-60 sm:flex-none ${
                   isFollowing
                     ? "border border-slate-200 bg-white text-slate-700 hover:border-red-200 hover:bg-red-50 hover:text-red-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-red-500/10 dark:hover:text-red-400"
-                    : "bg-blue-600 text-white shadow-sm hover:bg-blue-700"
+                    : isFollowRequested
+                      ? "border border-amber-200 bg-amber-50 text-amber-700 hover:border-red-200 hover:bg-red-50 hover:text-red-600 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-400 dark:hover:border-red-500/30 dark:hover:bg-red-500/10 dark:hover:text-red-400"
+                      : "bg-blue-600 text-white shadow-sm hover:bg-blue-700"
                 }`}
               >
                 {isFollowingLoading ? (
                   <LoaderCircle size={16} className="animate-spin" />
                 ) : isFollowing ? (
                   <UserCheck size={16} />
+                ) : isFollowRequested ? (
+                  <Clock size={16} />
                 ) : (
                   <UserPlus size={16} />
                 )}
 
-                {isFollowing ? "Following" : "Follow"}
+                {isFollowingLoading ? "Please wait..." : buttonLabel}
               </button>
             )}
           </div>
