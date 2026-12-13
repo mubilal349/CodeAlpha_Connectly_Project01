@@ -15,16 +15,20 @@ import {
   EyeOff,
   CheckCircle2,
   AlertCircle,
+  LoaderCircle,
+  Globe,
+  Lock,
 } from "lucide-react";
 
 import { changePassword } from "../../services/authService";
+import { updateAccountPrivacy } from "../../services/userService";
 
 import { useAuth } from "../../context/AuthContext";
 import { useTheme } from "../../context/ThemeContext";
 
 function SettingsPage() {
   const navigate = useNavigate();
-  const { user } = useAuth();
+  const { user, refreshUser } = useAuth();
   const { theme, toggleTheme } = useTheme();
 
   const [activeSection, setActiveSection] = useState("appearance");
@@ -40,6 +44,10 @@ function SettingsPage() {
   const [changingPassword, setChangingPassword] = useState(false);
   const [passwordError, setPasswordError] = useState("");
   const [passwordSuccess, setPasswordSuccess] = useState("");
+
+  const [changingPrivacy, setChangingPrivacy] = useState(false);
+  const [privacyError, setPrivacyError] = useState("");
+  const [privacySuccess, setPrivacySuccess] = useState("");
 
   const sections = [
     {
@@ -63,6 +71,44 @@ function SettingsPage() {
   ];
 
   const displayName = user?.fullName || user?.username || "Connectly User";
+  const isPrivate = Boolean(user?.isPrivate);
+
+  const handlePrivacyChange = async () => {
+    if (changingPrivacy) return;
+
+    const nextPrivacy = !isPrivate;
+
+    const confirmed = window.confirm(
+      nextPrivacy
+        ? "Make your account private? New followers will need your approval."
+        : "Make your account public? Anyone will be able to follow you.",
+    );
+
+    if (!confirmed) return;
+
+    setPrivacyError("");
+    setPrivacySuccess("");
+
+    try {
+      setChangingPrivacy(true);
+
+      await updateAccountPrivacy(nextPrivacy);
+
+      await refreshUser();
+
+      setPrivacySuccess(
+        nextPrivacy
+          ? "Your account is now private."
+          : "Your account is now public.",
+      );
+    } catch (error) {
+      setPrivacyError(
+        error.message || "Unable to update your account privacy.",
+      );
+    } finally {
+      setChangingPrivacy(false);
+    }
+  };
 
   const handlePasswordChange = async (event) => {
     event.preventDefault();
@@ -216,13 +262,13 @@ function SettingsPage() {
 
     if (activeSection === "account") {
       return (
-        <div className="space-y-5">
+        <div className="space-y-6">
           <div>
             <h2 className="text-lg font-extrabold text-slate-900 dark:text-white">
               Account Information
             </h2>
             <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-              Review your account details.
+              Manage your personal information and account privacy.
             </p>
           </div>
 
@@ -255,6 +301,103 @@ function SettingsPage() {
             Edit Profile
             <ChevronRight size={18} />
           </button>
+
+          <div className="border-t border-slate-200 pt-6 dark:border-slate-700">
+            <div className="mb-4">
+              <h3 className="text-base font-extrabold text-slate-900 dark:text-white">
+                Account Privacy
+              </h3>
+              <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+                Choose who can follow you on Connectly.
+              </p>
+            </div>
+
+            {privacyError && (
+              <div className="mb-4 flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 p-3 dark:border-red-900/50 dark:bg-red-950/20">
+                <AlertCircle
+                  size={18}
+                  className="mt-0.5 shrink-0 text-red-500"
+                />
+                <p className="text-sm text-red-600 dark:text-red-400">
+                  {privacyError}
+                </p>
+              </div>
+            )}
+
+            {privacySuccess && (
+              <div className="mb-4 flex items-start gap-2 rounded-xl border border-green-200 bg-green-50 p-3 dark:border-green-900/50 dark:bg-green-950/20">
+                <CheckCircle2
+                  size={18}
+                  className="mt-0.5 shrink-0 text-green-600"
+                />
+                <p className="text-sm text-green-700 dark:text-green-400">
+                  {privacySuccess}
+                </p>
+              </div>
+            )}
+
+            <div className="flex flex-col gap-4 rounded-2xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-700 dark:bg-slate-800/60 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex items-start gap-3">
+                <div
+                  className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ${
+                    isPrivate
+                      ? "bg-amber-100 text-amber-600 dark:bg-amber-500/10 dark:text-amber-400"
+                      : "bg-blue-100 text-blue-600 dark:bg-blue-500/10 dark:text-blue-400"
+                  }`}
+                >
+                  {isPrivate ? <Lock size={21} /> : <Globe size={21} />}
+                </div>
+
+                <div>
+                  <p className="font-bold text-slate-900 dark:text-white">
+                    {isPrivate ? "Private Account" : "Public Account"}
+                  </p>
+                  <p className="mt-1 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+                    {isPrivate
+                      ? "Only approved followers should be able to access your private content."
+                      : "Anyone can follow you without sending a follow request."}
+                  </p>
+                  <span
+                    className={`mt-2 inline-flex rounded-full px-3 py-1 text-xs font-bold ${
+                      isPrivate
+                        ? "bg-amber-100 text-amber-700 dark:bg-amber-500/10 dark:text-amber-400"
+                        : "bg-blue-100 text-blue-700 dark:bg-blue-500/10 dark:text-blue-400"
+                    }`}
+                  >
+                    {isPrivate ? "Private" : "Public"}
+                  </span>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={handlePrivacyChange}
+                disabled={changingPrivacy}
+                className={`flex shrink-0 items-center justify-center gap-2 rounded-xl px-5 py-3 text-sm font-bold text-white transition disabled:cursor-not-allowed disabled:opacity-60 ${
+                  isPrivate
+                    ? "bg-blue-600 hover:bg-blue-700"
+                    : "bg-slate-800 hover:bg-slate-900 dark:bg-slate-700 dark:hover:bg-slate-600"
+                }`}
+              >
+                {changingPrivacy ? (
+                  <>
+                    <LoaderCircle size={17} className="animate-spin" />
+                    Saving...
+                  </>
+                ) : isPrivate ? (
+                  <>
+                    <Globe size={17} />
+                    Make Public
+                  </>
+                ) : (
+                  <>
+                    <Lock size={17} />
+                    Make Private
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
         </div>
       );
     }
@@ -268,6 +411,7 @@ function SettingsPage() {
           visible: showCurrentPassword,
           toggle: setShowCurrentPassword,
           placeholder: "Enter your current password",
+          autoComplete: "current-password",
         },
         {
           label: "New Password",
@@ -276,6 +420,7 @@ function SettingsPage() {
           visible: showNewPassword,
           toggle: setShowNewPassword,
           placeholder: "Enter your new password",
+          autoComplete: "new-password",
         },
         {
           label: "Confirm New Password",
@@ -284,6 +429,7 @@ function SettingsPage() {
           visible: showConfirmPassword,
           toggle: setShowConfirmPassword,
           placeholder: "Confirm your new password",
+          autoComplete: "new-password",
         },
       ];
 
@@ -320,7 +466,6 @@ function SettingsPage() {
           {passwordError && (
             <div className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 p-3 dark:border-red-900/50 dark:bg-red-950/20">
               <AlertCircle size={18} className="mt-0.5 shrink-0 text-red-500" />
-
               <p className="text-sm text-red-600 dark:text-red-400">
                 {passwordError}
               </p>
@@ -333,7 +478,6 @@ function SettingsPage() {
                 size={18}
                 className="mt-0.5 shrink-0 text-green-600 dark:text-green-400"
               />
-
               <p className="text-sm text-green-700 dark:text-green-400">
                 {passwordSuccess}
               </p>
@@ -357,7 +501,7 @@ function SettingsPage() {
                       setPasswordSuccess("");
                     }}
                     placeholder={field.placeholder}
-                    autoComplete="new-password"
+                    autoComplete={field.autoComplete}
                     disabled={changingPassword}
                     className="w-full rounded-xl border border-slate-200 bg-white px-4 py-3 pr-12 text-sm text-slate-900 outline-none transition focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10 disabled:opacity-60 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
                   />
@@ -399,44 +543,12 @@ function SettingsPage() {
         </div>
       );
     }
-    {
-      return (
-        <div className="space-y-5">
-          <div>
-            <h2 className="text-lg font-extrabold text-slate-900 dark:text-white">
-              Security
-            </h2>
-            <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-              Keep your Connectly account secure.
-            </p>
-          </div>
-
-          <div className="rounded-xl border border-slate-200 p-4 dark:border-slate-700">
-            <div className="flex items-center gap-3">
-              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-50 text-blue-600 dark:bg-blue-500/10 dark:text-blue-400">
-                <ShieldCheck size={20} />
-              </div>
-
-              <div>
-                <p className="text-sm font-bold text-slate-900 dark:text-white">
-                  Password Management
-                </p>
-                <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                  Password update functionality will be connected next.
-                </p>
-              </div>
-            </div>
-          </div>
-        </div>
-      );
-    }
 
     return null;
   };
 
   return (
     <div className="mx-auto w-full max-w-5xl space-y-6">
-      {/* Header */}
       <section className="relative overflow-hidden rounded-2xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900 sm:p-6">
         <div className="absolute -right-10 -top-12 h-40 w-40 rounded-full bg-blue-500/10 blur-3xl" />
 
@@ -461,9 +573,7 @@ function SettingsPage() {
         </div>
       </section>
 
-      {/* Settings Layout */}
       <div className="grid gap-5 lg:grid-cols-[240px_minmax(0,1fr)]">
-        {/* Navigation */}
         <aside className="h-fit rounded-2xl border border-slate-200 bg-white p-3 dark:border-slate-800 dark:bg-slate-900">
           <p className="px-3 pb-3 pt-2 text-[11px] font-extrabold uppercase tracking-[0.15em] text-slate-400">
             Preferences
@@ -505,7 +615,6 @@ function SettingsPage() {
           </nav>
         </aside>
 
-        {/* Content */}
         <section className="min-w-0 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900 sm:p-6">
           {renderSectionContent()}
         </section>

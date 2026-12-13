@@ -22,6 +22,19 @@ export const updateUserProfile = async (profileData) => {
   return response.data;
 };
 
+// Update account privacy
+export const updateAccountPrivacy = async (isPrivate) => {
+  if (typeof isPrivate !== "boolean") {
+    throw new Error("Account privacy must be a boolean value.");
+  }
+
+  const response = await api.put("/users/privacy", {
+    isPrivate,
+  });
+
+  return response.data;
+};
+
 // Upload or replace profile avatar
 export const uploadUserAvatar = async (imageFile) => {
   if (!(imageFile instanceof File)) {

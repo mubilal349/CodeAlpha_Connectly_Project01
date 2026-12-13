@@ -4,6 +4,7 @@ import Post from "../models/Post.js";
 import uploadToCloudinary from "../services/cloudinaryService.js";
 import cloudinary from "../config/cloudinary.js";
 
+// Get logged-in user's profile
 export const getCurrentUser = async (req, res) => {
   try {
     const user = {
@@ -13,6 +14,7 @@ export const getCurrentUser = async (req, res) => {
       email: req.user.email,
       avatar: req.user.avatar,
       bio: req.user.bio,
+      isPrivate: req.user.isPrivate,
       followers: req.user.followers,
       following: req.user.following,
       createdAt: req.user.createdAt,
@@ -34,7 +36,6 @@ export const getCurrentUser = async (req, res) => {
 };
 
 // Get user profile by ID
-
 export const getUserProfile = async (req, res) => {
   try {
     const { userId } = req.params;
@@ -47,7 +48,7 @@ export const getUserProfile = async (req, res) => {
     }
 
     const user = await User.findById(userId).select(
-      "username fullName avatar bio createdAt followers following",
+      "username fullName avatar bio isPrivate createdAt followers following",
     );
 
     if (!user) {
@@ -68,6 +69,7 @@ export const getUserProfile = async (req, res) => {
       fullName: user.fullName,
       avatar: user.avatar,
       bio: user.bio,
+      isPrivate: user.isPrivate,
       createdAt: user.createdAt,
       followersCount: user.followers.length,
       followingCount: user.following.length,
@@ -172,7 +174,7 @@ export const updateUserProfile = async (req, res) => {
       {
         new: true,
         runValidators: true,
-        select: "username fullName email avatar bio createdAt",
+        select: "username fullName email avatar bio isPrivate createdAt",
       },
     );
 
@@ -198,6 +200,50 @@ export const updateUserProfile = async (req, res) => {
   }
 };
 
+// Update logged-in user's account privacy
+export const updateAccountPrivacy = async (req, res) => {
+  try {
+    const { isPrivate } = req.body;
+
+    if (typeof isPrivate !== "boolean") {
+      return res.status(400).json({
+        success: false,
+        message: "isPrivate must be a boolean value.",
+      });
+    }
+
+    const updatedUser = await User.findByIdAndUpdate(
+      req.user._id,
+      { $set: { isPrivate } },
+      {
+        new: true,
+        runValidators: true,
+        select: "username fullName email avatar bio isPrivate",
+      },
+    );
+
+    if (!updatedUser) {
+      return res.status(404).json({
+        success: false,
+        message: "User not found.",
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: `Account is now ${isPrivate ? "private" : "public"}.`,
+      user: updatedUser,
+    });
+  } catch (error) {
+    console.error("Update Account Privacy Error:", error.message);
+
+    return res.status(500).json({
+      success: false,
+      message: "Server error while updating account privacy.",
+    });
+  }
+};
+
 // Upload or replace profile avatar
 export const uploadAvatar = async (req, res) => {
   try {
@@ -217,10 +263,8 @@ export const uploadAvatar = async (req, res) => {
       });
     }
 
-    // Upload new avatar to Cloudinary
     const uploadedImage = await uploadToCloudinary(req.file.buffer);
 
-    // Delete old avatar from Cloudinary, if available
     if (user.avatarPublicId) {
       try {
         await cloudinary.uploader.destroy(user.avatarPublicId);

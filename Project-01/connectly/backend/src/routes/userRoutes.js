@@ -4,6 +4,7 @@ import {
   getCurrentUser,
   getUserProfile,
   updateUserProfile,
+  updateAccountPrivacy,
   uploadAvatar,
   searchUsers,
 } from "../controllers/userController.js";
@@ -13,15 +14,22 @@ import upload from "../middleware/uploadMiddleware.js";
 
 const router = express.Router();
 
-// Get public user profile
+// Get logged-in user's profile
 router.get("/me", protect, getCurrentUser);
 
+// Update logged-in user's profile
 router.put("/profile", protect, updateUserProfile);
 
+// Update account privacy (public/private)
+router.put("/privacy", protect, updateAccountPrivacy);
+
+// Upload or replace profile avatar
 router.post("/avatar", protect, upload.single("avatar"), uploadAvatar);
 
 // Search and discover users
 router.get("/search", protect, searchUsers);
 
+// Get public user profile
 router.get("/:userId", getUserProfile);
+
 export default router;
