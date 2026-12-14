@@ -16,6 +16,14 @@
 
 ## Overview
 
+## Desktop 
+<img width="919" height="445" alt="image" src="https://github.com/user-attachments/assets/b4b2f556-98f0-4a3b-b64d-7faed9f87c19" />
+
+## Mobile 
+<img width="1920" height="827" alt="image" src="https://github.com/user-attachments/assets/ffc8c878-5ba2-4bea-9a36-d80bd92f92c3" />
+
+
+
 **Connectly** is a full-stack mini social media application built to bring common social interactions into one responsive experience. Authenticated users can create and manage posts, share temporary stories, discover people, follow other users, react to content, save posts, receive notifications, and communicate through real-time messaging.
 
 The application uses a React frontend, a Node.js and Express REST API, MongoDB with Mongoose for persistence, Cloudinary for media storage, JWT-based authentication, and Socket.IO for real-time communication.
