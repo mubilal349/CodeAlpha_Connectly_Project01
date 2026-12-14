@@ -10,27 +10,34 @@ import {
   Pause,
   Play,
   ImageOff,
+  Heart,
 } from "lucide-react";
 
 import {
   getStoryById,
   viewStory,
   deleteStory,
+  likeStory,
+  unlikeStory,
 } from "../../services/storyService";
 
 import { getStoredUser } from "../../utils/auth";
 
 const STORY_DURATION = 5000;
-const HOLD_DELAY = 200; // ms before a press counts as "hold to pause"
-const TAP_MOVE_LIMIT = 10; // px of movement still treated as a tap
-const SWIPE_DISTANCE = 60; // px for a horizontal swipe
-const CLOSE_DISTANCE = 120; // px of downward drag that closes the viewer
+const HOLD_DELAY = 200;
+const TAP_MOVE_LIMIT = 10;
+const SWIPE_DISTANCE = 60;
+const CLOSE_DISTANCE = 120;
 
 function StoryViewer({ isOpen, storyGroup, onClose, onStoryDeleted }) {
   const [progress, setProgress] = useState(0);
   const [currentIndex, setCurrentIndex] = useState(0);
   const [viewers, setViewers] = useState([]);
   const [viewersCount, setViewersCount] = useState(0);
+  const [likers, setLikers] = useState([]);
+  const [likesCount, setLikesCount] = useState(0);
+  const [hasLiked, setHasLiked] = useState(false);
+  const [liking, setLiking] = useState(false);
   const [loading, setLoading] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState("");
@@ -40,6 +47,7 @@ function StoryViewer({ isOpen, storyGroup, onClose, onStoryDeleted }) {
   const [manualPaused, setManualPaused] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [viewersOpen, setViewersOpen] = useState(false);
+  const [likesOpen, setLikesOpen] = useState(false);
   const [imageLoaded, setImageLoaded] = useState(false);
   const [imageFailed, setImageFailed] = useState(false);
   const [dragY, setDragY] = useState(0);
@@ -48,6 +56,7 @@ function StoryViewer({ isOpen, storyGroup, onClose, onStoryDeleted }) {
   const nextRef = useRef(null);
   const elapsedRef = useRef(0);
   const imageRef = useRef(null);
+
   const pointerRef = useRef({
     active: false,
     startX: 0,
@@ -66,13 +75,14 @@ function StoryViewer({ isOpen, storyGroup, onClose, onStoryDeleted }) {
 
   const isOwnStory = String(author?._id) === String(currentUserId);
 
-  // The timer stops whenever the person is interacting with the story.
   const isPaused =
     holding ||
     manualPaused ||
     confirmOpen ||
     viewersOpen ||
+    likesOpen ||
     deleting ||
+    liking ||
     dragging ||
     !imageLoaded;
 
@@ -90,7 +100,6 @@ function StoryViewer({ isOpen, storyGroup, onClose, onStoryDeleted }) {
     if (currentIndex > 0) {
       setCurrentIndex((previous) => previous - 1);
     } else {
-      // On the first story, restart it instead of doing nothing.
       elapsedRef.current = 0;
       setProgress(0);
     }
@@ -102,6 +111,7 @@ function StoryViewer({ isOpen, storyGroup, onClose, onStoryDeleted }) {
       setProgress(0);
       return;
     }
+
     setCurrentIndex(index);
   };
 
@@ -113,9 +123,13 @@ function StoryViewer({ isOpen, storyGroup, onClose, onStoryDeleted }) {
       setError("");
       setViewers([]);
       setViewersCount(0);
+      setLikers([]);
+      setLikesCount(0);
+      setHasLiked(false);
       setManualPaused(false);
       setConfirmOpen(false);
       setViewersOpen(false);
+      setLikesOpen(false);
       setHolding(false);
       setDragY(0);
       setDragging(false);
@@ -129,27 +143,35 @@ function StoryViewer({ isOpen, storyGroup, onClose, onStoryDeleted }) {
     setImageLoaded(false);
     setImageFailed(false);
     setViewersOpen(false);
+    setLikesOpen(false);
+    setLikers([]);
+    setLikesCount(0);
+    setHasLiked(false);
+    setLiking(false);
   }, [currentStory?._id]);
 
   // Handle images that finished loading before React attached onLoad.
   useEffect(() => {
     const img = imageRef.current;
+
     if (img && img.complete && img.naturalWidth > 0) {
       setImageLoaded(true);
     }
   }, [currentStory?._id, isOpen]);
 
-  // Preload the next image so transitions feel instant.
+  // Preload the next image.
   useEffect(() => {
     if (!isOpen) return;
+
     const nextImage = stories[currentIndex + 1]?.image;
+
     if (nextImage) {
       const preload = new Image();
       preload.src = nextImage;
     }
   }, [isOpen, currentIndex, stories]);
 
-  // Record the view and retrieve story details.
+  // Record the view and retrieve story details, including reactions.
   useEffect(() => {
     if (!isOpen || !currentStory?._id) return;
 
@@ -171,10 +193,19 @@ function StoryViewer({ isOpen, storyGroup, onClose, onStoryDeleted }) {
 
           setViewers(story?.viewers || []);
           setViewersCount(response.viewersCount ?? story?.viewers?.length ?? 0);
+
+          setHasLiked(Boolean(response.hasLiked));
+          setLikesCount(response.likesCount ?? story?.likes?.length ?? 0);
+
+          // The backend populates the likes list for the story owner.
+          if (isOwnStory) {
+            setLikers(story?.likes || []);
+          }
         }
       } catch (err) {
         if (!cancelled) {
           console.error("Story Viewer Error:", err);
+
           setError(
             err.response?.data?.message || "Unable to load story details.",
           );
@@ -191,7 +222,34 @@ function StoryViewer({ isOpen, storyGroup, onClose, onStoryDeleted }) {
     return () => {
       cancelled = true;
     };
-  }, [isOpen, currentStory?._id]);
+  }, [isOpen, currentStory?._id, isOwnStory]);
+
+  // Like or unlike the current story.
+  const handleLikeToggle = async () => {
+    if (!currentStory?._id || isOwnStory || liking) return;
+
+    try {
+      setLiking(true);
+      setError("");
+
+      const response = hasLiked
+        ? await unlikeStory(currentStory._id)
+        : await likeStory(currentStory._id);
+
+      if (response.success) {
+        setHasLiked(response.hasLiked);
+        setLikesCount(response.likesCount);
+      }
+    } catch (err) {
+      console.error("Story Reaction Error:", err);
+
+      setError(
+        err.response?.data?.message || "Unable to update your story reaction.",
+      );
+    } finally {
+      setLiking(false);
+    }
+  };
 
   // Keyboard navigation.
   useEffect(() => {
@@ -201,14 +259,17 @@ function StoryViewer({ isOpen, storyGroup, onClose, onStoryDeleted }) {
       if (event.key === "Escape") {
         if (confirmOpen) setConfirmOpen(false);
         else if (viewersOpen) setViewersOpen(false);
+        else if (likesOpen) setLikesOpen(false);
         else onClose?.();
+
         return;
       }
 
-      if (confirmOpen) return;
+      if (confirmOpen || likesOpen || viewersOpen) return;
 
       if (event.key === "ArrowRight") nextRef.current?.();
       if (event.key === "ArrowLeft") handlePrevious();
+
       if (event.key === " " || event.code === "Space") {
         event.preventDefault();
         setManualPaused((previous) => !previous);
@@ -220,9 +281,9 @@ function StoryViewer({ isOpen, storyGroup, onClose, onStoryDeleted }) {
     return () => {
       window.removeEventListener("keydown", handleKeyDown);
     };
-  }, [isOpen, onClose, handlePrevious, confirmOpen, viewersOpen]);
+  }, [isOpen, onClose, handlePrevious, confirmOpen, viewersOpen, likesOpen]);
 
-  // Automatic story timer. Pauses without losing progress.
+  // Automatic story timer.
   useEffect(() => {
     if (!isOpen || !currentStory?._id || isPaused) return;
 
@@ -237,6 +298,7 @@ function StoryViewer({ isOpen, storyGroup, onClose, onStoryDeleted }) {
         (elapsedRef.current / STORY_DURATION) * 100,
         100,
       );
+
       setProgress(percentage);
 
       if (elapsedRef.current >= STORY_DURATION) {
@@ -258,9 +320,10 @@ function StoryViewer({ isOpen, storyGroup, onClose, onStoryDeleted }) {
     nextRef.current = handleNext;
   }, [handleNext]);
 
-  // Clean up any pending hold timer on unmount.
+  // Clean up pending hold timer.
   useEffect(() => {
     const pointer = pointerRef.current;
+
     return () => clearTimeout(pointer.holdTimer);
   }, []);
 
@@ -281,17 +344,19 @@ function StoryViewer({ isOpen, storyGroup, onClose, onStoryDeleted }) {
       }
     } catch (err) {
       console.error("Delete Story Error:", err);
+
       setConfirmOpen(false);
+
       setError(err.response?.data?.message || "Unable to delete this story.");
     } finally {
       setDeleting(false);
     }
   };
 
-  // Pointer gestures: tap to navigate, hold to pause, swipe down to close,
-  // swipe left/right to move between stories.
+  // Pointer gestures: tap, hold, swipe.
   const handlePointerDown = (event) => {
     const pointer = pointerRef.current;
+
     pointer.active = true;
     pointer.startX = event.clientX;
     pointer.startY = event.clientY;
@@ -301,6 +366,7 @@ function StoryViewer({ isOpen, storyGroup, onClose, onStoryDeleted }) {
     event.currentTarget.setPointerCapture?.(event.pointerId);
 
     clearTimeout(pointer.holdTimer);
+
     pointer.holdTimer = setTimeout(() => {
       pointer.held = true;
       setHolding(true);
@@ -309,6 +375,7 @@ function StoryViewer({ isOpen, storyGroup, onClose, onStoryDeleted }) {
 
   const handlePointerMove = (event) => {
     const pointer = pointerRef.current;
+
     if (!pointer.active) return;
 
     const dx = event.clientX - pointer.startX;
@@ -318,7 +385,6 @@ function StoryViewer({ isOpen, storyGroup, onClose, onStoryDeleted }) {
       pointer.moved = true;
     }
 
-    // Vertical drag follows the finger so the card can be dismissed.
     if (dy > 0 && Math.abs(dy) > Math.abs(dx) && pointer.moved) {
       clearTimeout(pointer.holdTimer);
       setHolding(true);
@@ -329,9 +395,11 @@ function StoryViewer({ isOpen, storyGroup, onClose, onStoryDeleted }) {
 
   const finishPointer = (event, cancelled = false) => {
     const pointer = pointerRef.current;
+
     if (!pointer.active) return;
 
     pointer.active = false;
+
     clearTimeout(pointer.holdTimer);
     setHolding(false);
 
@@ -340,28 +408,30 @@ function StoryViewer({ isOpen, storyGroup, onClose, onStoryDeleted }) {
 
     if (dragging) {
       setDragging(false);
+
       if (!cancelled && dy > CLOSE_DISTANCE) {
         setDragY(0);
         onClose?.();
       } else {
         setDragY(0);
       }
+
       return;
     }
 
     if (cancelled || pointer.held) return;
 
-    // Horizontal swipe
     if (Math.abs(dx) > SWIPE_DISTANCE && Math.abs(dx) > Math.abs(dy)) {
       if (dx < 0) handleNext();
       else handlePrevious();
+
       return;
     }
 
-    // Plain tap: left third goes back, the rest goes forward.
     if (!pointer.moved) {
       const rect = event.currentTarget.getBoundingClientRect();
       const x = event.clientX - rect.left;
+
       if (x < rect.width / 3) handlePrevious();
       else handleNext();
     }
@@ -394,7 +464,6 @@ function StoryViewer({ isOpen, storyGroup, onClose, onStoryDeleted }) {
         transition: dragging ? "none" : "opacity 200ms ease",
       }}
       onClick={(event) => {
-        // Clicking the dark backdrop closes the viewer.
         if (event.target === event.currentTarget) onClose?.();
       }}
     >
@@ -405,7 +474,7 @@ function StoryViewer({ isOpen, storyGroup, onClose, onStoryDeleted }) {
           transition: dragging ? "none" : "transform 250ms ease",
         }}
       >
-        {/* Progress indicators (tap a segment to jump) */}
+        {/* Progress indicators */}
         <div className="absolute left-3 right-3 top-1 z-30 flex gap-1.5">
           {stories.map((story, index) => (
             <button
@@ -510,14 +579,12 @@ function StoryViewer({ isOpen, storyGroup, onClose, onStoryDeleted }) {
             />
           )}
 
-          {/* Loading placeholder while the image downloads */}
           {!imageLoaded && !imageFailed && (
             <div className="absolute inset-0 flex items-center justify-center bg-slate-900">
               <LoaderCircle size={32} className="animate-spin text-white/60" />
             </div>
           )}
 
-          {/* Broken image fallback */}
           {imageFailed && (
             <div className="flex flex-col items-center gap-2 text-white/60">
               <ImageOff size={36} />
@@ -525,7 +592,7 @@ function StoryViewer({ isOpen, storyGroup, onClose, onStoryDeleted }) {
             </div>
           )}
 
-          {/* Gesture layer: tap, hold, swipe */}
+          {/* Gesture layer */}
           <div
             role="presentation"
             onPointerDown={handlePointerDown}
@@ -549,6 +616,7 @@ function StoryViewer({ isOpen, storyGroup, onClose, onStoryDeleted }) {
             <div className="absolute bottom-20 left-4 right-4 z-20 flex items-center gap-2 rounded-xl bg-red-950/90 p-3 text-sm text-white">
               <AlertCircle size={17} className="shrink-0" />
               <span className="flex-1">{error}</span>
+
               <button
                 type="button"
                 onClick={() => setError("")}
@@ -578,32 +646,80 @@ function StoryViewer({ isOpen, storyGroup, onClose, onStoryDeleted }) {
         </div>
 
         {/* Footer */}
-        <div className="flex items-center justify-between border-t border-white/10 bg-slate-950 px-4 py-3">
-          {isOwnStory ? (
+        <div className="flex items-center justify-between gap-2 border-t border-white/10 bg-slate-950 px-3 py-3 sm:px-4">
+          <div className="flex min-w-0 flex-1 items-center gap-2">
+            {isOwnStory ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setViewersOpen((previous) => !previous);
+                  setLikesOpen(false);
+                }}
+                disabled={viewers.length === 0}
+                aria-expanded={viewersOpen}
+                aria-label="Show who viewed this story"
+                className="flex items-center gap-1.5 rounded-full px-2 py-2 text-xs text-white/80 transition hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 disabled:cursor-default disabled:opacity-40"
+              >
+                <Eye size={17} />
+                <span>{viewersCount} views</span>
+              </button>
+            ) : (
+              <span className="px-2 text-xs text-white/50">
+                {currentIndex + 1} of {stories.length}
+              </span>
+            )}
+
+            {/* Like reaction */}
             <button
               type="button"
-              onClick={() => setViewersOpen((previous) => !previous)}
-              disabled={viewers.length === 0}
-              aria-expanded={viewersOpen}
-              aria-label="Show who viewed this story"
-              className="flex items-center gap-2 rounded-full px-2 py-1 text-sm text-white/80 transition hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 disabled:cursor-default disabled:hover:bg-transparent"
+              onClick={
+                isOwnStory
+                  ? () => {
+                      setLikesOpen((previous) => !previous);
+                      setViewersOpen(false);
+                    }
+                  : handleLikeToggle
+              }
+              disabled={!isOwnStory && (liking || loading)}
+              aria-label={
+                isOwnStory
+                  ? `Show ${likesCount} story likes`
+                  : hasLiked
+                    ? "Unlike story"
+                    : "Like story"
+              }
+              aria-pressed={!isOwnStory ? hasLiked : likesOpen}
+              className={`group flex shrink-0 items-center gap-1.5 rounded-full px-3 py-2 text-xs font-semibold transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-400 disabled:cursor-wait disabled:opacity-60 ${
+                hasLiked
+                  ? "bg-rose-500/15 text-rose-400 hover:bg-rose-500/25 hover:text-rose-300"
+                  : "bg-white/5 text-white/80 hover:bg-rose-500/15 hover:text-rose-400"
+              }`}
             >
-              <Eye size={17} />
-              <span>{viewersCount} views</span>
-            </button>
-          ) : (
-            <span className="text-xs text-white/50">
-              {currentIndex + 1} of {stories.length}
-            </span>
-          )}
+              {liking ? (
+                <LoaderCircle size={19} className="animate-spin" />
+              ) : (
+                <Heart
+                  size={19}
+                  className={`transition-all duration-200 ${
+                    hasLiked
+                      ? "scale-110 fill-rose-500 text-rose-500"
+                      : "fill-transparent group-hover:scale-110 group-hover:fill-rose-500/20"
+                  }`}
+                />
+              )}
 
-          <div className="flex items-center gap-2">
+              <span>{likesCount}</span>
+            </button>
+          </div>
+
+          {/* Story navigation */}
+          <div className="flex shrink-0 items-center gap-1">
             <button
               type="button"
               onClick={handlePrevious}
               disabled={currentIndex === 0}
               aria-label="Previous story"
-              className="rounded-full p-2 text-white transition hover:bg-white/10 active:scale-90 disabled:opacity-30"
+              className="flex h-9 w-9 items-center justify-center rounded-full text-white transition hover:bg-white/10 active:scale-90 disabled:opacity-30"
             >
               <ChevronLeft size={20} />
             </button>
@@ -612,14 +728,14 @@ function StoryViewer({ isOpen, storyGroup, onClose, onStoryDeleted }) {
               type="button"
               onClick={handleNext}
               aria-label="Next story"
-              className="rounded-full p-2 text-white transition hover:bg-white/10 active:scale-90"
+              className="flex h-9 w-9 items-center justify-center rounded-full text-white transition hover:bg-white/10 active:scale-90"
             >
               <ChevronRight size={20} />
             </button>
           </div>
         </div>
 
-        {/* Owner's viewer list (opens when tapping the view count) */}
+        {/* Owner's viewer list */}
         {isOwnStory && viewers.length > 0 && (
           <div
             className={`overflow-hidden bg-slate-900 transition-all duration-300 ${
@@ -660,7 +776,60 @@ function StoryViewer({ isOpen, storyGroup, onClose, onStoryDeleted }) {
           </div>
         )}
 
-        {/* In-app delete confirmation (replaces window.confirm) */}
+        {/* Owner's story likes list */}
+        {isOwnStory && likers.length > 0 && (
+          <div
+            className={`overflow-hidden bg-slate-900 transition-all duration-300 ${
+              likesOpen
+                ? "max-h-36 border-t border-white/10 opacity-100"
+                : "max-h-0 opacity-0"
+            }`}
+          >
+            <div className="max-h-36 overflow-y-auto px-4 py-3">
+              <p className="mb-3 flex items-center gap-2 text-xs font-semibold text-white/80">
+                <Heart size={14} className="fill-rose-500 text-rose-500" />
+                Liked by
+              </p>
+
+              <div className="flex flex-wrap gap-x-4 gap-y-3">
+                {likers.map((liker) => {
+                  const likerId = typeof liker === "string" ? liker : liker._id;
+
+                  const likerName =
+                    typeof liker === "string"
+                      ? "User"
+                      : liker.username || liker.fullName || "User";
+
+                  const likerAvatar =
+                    typeof liker === "string" ? null : liker.avatar;
+
+                  return (
+                    <span
+                      key={likerId}
+                      className="flex items-center gap-2 text-xs text-white/80"
+                    >
+                      {likerAvatar ? (
+                        <img
+                          src={likerAvatar}
+                          alt={likerName}
+                          className="h-7 w-7 rounded-full object-cover"
+                        />
+                      ) : (
+                        <span className="flex h-7 w-7 items-center justify-center rounded-full bg-rose-500/20 font-bold uppercase text-rose-300">
+                          {likerName.charAt(0)}
+                        </span>
+                      )}
+
+                      {likerName}
+                    </span>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* In-app delete confirmation */}
         <div
           className={`absolute inset-0 z-40 flex items-center justify-center bg-black/70 p-6 backdrop-blur-sm transition-opacity duration-200 ${
             confirmOpen ? "opacity-100" : "pointer-events-none opacity-0"
@@ -681,6 +850,7 @@ function StoryViewer({ isOpen, storyGroup, onClose, onStoryDeleted }) {
             </div>
 
             <p className="text-sm font-bold text-white">Delete this story?</p>
+
             <p className="mt-1 text-xs text-white/60">This can't be undone.</p>
 
             <div className="mt-5 flex gap-2">
