@@ -12,6 +12,9 @@ import {
 
 import CreatePost from "../components/feed/CreatePost";
 import PostCard from "../components/feed/PostCard";
+import StoriesBar from "../components/stories/StoriesBar";
+import CreateStoryModal from "../components/stories/CreateStoryModal";
+
 import { getAllPosts } from "../services/postService";
 import { getSavedPosts } from "../services/savedPostService";
 
@@ -19,6 +22,10 @@ function FeedPage() {
   const [posts, setPosts] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+
+  // Stories state
+  const [isCreateStoryOpen, setIsCreateStoryOpen] = useState(false);
+  const [storiesRefreshKey, setStoriesRefreshKey] = useState(0);
 
   const fetchPosts = useCallback(async () => {
     try {
@@ -67,6 +74,11 @@ function FeedPage() {
   useEffect(() => {
     fetchPosts();
   }, [fetchPosts]);
+
+  // Called after a story is successfully created.
+  const handleStoryCreated = () => {
+    setStoriesRefreshKey((currentKey) => currentKey + 1);
+  };
 
   return (
     <div className="mx-auto w-full max-w-3xl space-y-6">
@@ -129,6 +141,19 @@ function FeedPage() {
           </div>
         </div>
       </section>
+
+      {/* Stories */}
+      <StoriesBar
+        onAddStory={() => setIsCreateStoryOpen(true)}
+        refreshKey={storiesRefreshKey}
+      />
+
+      {/* Create Story Modal */}
+      <CreateStoryModal
+        isOpen={isCreateStoryOpen}
+        onClose={() => setIsCreateStoryOpen(false)}
+        onStoryCreated={handleStoryCreated}
+      />
 
       {/* Create Post */}
       <section>
