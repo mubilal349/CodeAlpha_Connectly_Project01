@@ -17,6 +17,7 @@ export const getNotifications = async (req, res) => {
       Notification.find({ recipient: userId })
         .populate("sender", "username fullName avatar")
         .populate("post", "content image")
+        .populate("story", "image caption expiresAt author")
         .sort({ createdAt: -1, _id: -1 })
         .skip(skip)
         .limit(limit),

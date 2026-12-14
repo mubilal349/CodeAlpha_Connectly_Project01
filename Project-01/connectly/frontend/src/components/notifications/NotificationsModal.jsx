@@ -53,6 +53,40 @@ function NotificationsModal({ onClose, onUnreadCountChange }) {
   }, []);
 
   useEffect(() => {
+    const handleNewNotification = (event) => {
+      const notification = event.detail;
+
+      if (!notification?._id) return;
+
+      setNotifications((previous) => {
+        const alreadyExists = previous.some(
+          (item) => item._id === notification._id,
+        );
+
+        if (alreadyExists) return previous;
+
+        return [notification, ...previous];
+      });
+
+      if (!notification.isRead) {
+        onUnreadCountChange?.();
+      }
+    };
+
+    window.addEventListener(
+      "connectly:notification:new",
+      handleNewNotification,
+    );
+
+    return () => {
+      window.removeEventListener(
+        "connectly:notification:new",
+        handleNewNotification,
+      );
+    };
+  }, [onUnreadCountChange]);
+
+  useEffect(() => {
     fetchNotifications(currentPage);
   }, [currentPage, fetchNotifications]);
 
@@ -123,10 +157,17 @@ function NotificationsModal({ onClose, onUnreadCountChange }) {
     onClose();
 
     if (notification.type === "follow") {
-      if (notification.sender?._id) {
-        navigate(`/profile/${notification.sender._id}`);
-      }
-      return;
+      navigate(`/profile/${notification.sender._id}`);
+    } else if (notification.type === "story_like") {
+      if (!notification.story?._id) return;
+
+      navigate("/feed", {
+        state: {
+          openStoryId: notification.story._id,
+        },
+      });
+    } else if (notification.post) {
+      navigate(`/posts/${notification.post._id}`);
     }
 
     if (notification.post?._id) {

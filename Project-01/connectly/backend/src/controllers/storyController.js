@@ -1,8 +1,10 @@
 import mongoose from "mongoose";
 
 import Story from "../models/Story.js";
+import Notification from "../models/Notification.js";
 import uploadToCloudinary from "../services/cloudinaryService.js";
 import { canViewUserContent } from "../utils/privacyUtils.js";
+import { emitToUser } from "../config/socket.js";
 
 // Create a new story
 export const createStory = async (req, res) => {
@@ -148,7 +150,6 @@ export const getStoryById = async (req, res) => {
 
     const isOwner = story.author._id.toString() === viewerId.toString();
 
-    // Only the owner can see the lists of viewers and users who liked the story.
     if (isOwner) {
       await story.populate([
         {
@@ -250,7 +251,7 @@ export const viewStory = async (req, res) => {
   }
 };
 
-// Like a story
+// Like a story and notify its owner
 export const likeStory = async (req, res) => {
   try {
     const { id } = req.params;
@@ -291,18 +292,75 @@ export const likeStory = async (req, res) => {
       });
     }
 
-    // $addToSet prevents duplicate likes.
-    await Story.updateOne(
+    // Atomically add the like only if it does not already exist.
+    const updatedStory = await Story.findOneAndUpdate(
       {
         _id: story._id,
         expiresAt: { $gt: new Date() },
+        likes: { $ne: userId },
       },
       {
         $addToSet: { likes: userId },
       },
-    );
+      {
+        new: true,
+      },
+    ).select("author likes");
 
-    const updatedStory = await Story.findById(story._id).select("likes");
+    if (!updatedStory) {
+      // Check whether the story still exists and is active.
+      const activeStory = await Story.findOne({
+        _id: id,
+        expiresAt: { $gt: new Date() },
+      }).select("likes");
+
+      if (!activeStory) {
+        return res.status(404).json({
+          success: false,
+          message: "Story not found or has expired.",
+        });
+      }
+
+      return res.status(200).json({
+        success: true,
+        message: "You have already liked this story.",
+        hasLiked: true,
+        likesCount: activeStory.likes.length,
+      });
+    }
+
+    // Create a notification only after a genuinely new like.
+    try {
+      const notification = await Notification.create({
+        recipient: updatedStory.author,
+        sender: userId,
+        type: "story_like",
+        story: updatedStory._id,
+      });
+
+      // Send the notification to the story owner's private room.
+      try {
+        const populatedNotification = await Notification.findById(
+          notification._id,
+        )
+          .populate("sender", "username fullName avatar")
+          .populate("story", "image caption expiresAt");
+
+        emitToUser(updatedStory.author, "notification:new", {
+          notification: populatedNotification,
+        });
+      } catch (socketError) {
+        console.error(
+          "Story Like Socket Notification Error:",
+          socketError.message,
+        );
+      }
+    } catch (notificationError) {
+      console.error(
+        "Story Like Notification Error:",
+        notificationError.message,
+      );
+    }
 
     return res.status(200).json({
       success: true,

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-
+import { useLocation, useNavigate } from "react-router-dom";
 import {
   Users,
   RefreshCw,
@@ -18,8 +18,11 @@ import StoryViewer from "../components/stories/StoryViewer";
 
 import { getAllPosts } from "../services/postService";
 import { getSavedPosts } from "../services/savedPostService";
+import { getStories } from "../services/storyService";
 
 function FeedPage() {
+  const location = useLocation();
+  const navigate = useNavigate();
   const [posts, setPosts] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -75,6 +78,52 @@ function FeedPage() {
       setLoading(false);
     }
   }, []);
+
+  useEffect(() => {
+    const openStoryId = location.state?.openStoryId;
+
+    if (!openStoryId) return;
+
+    let isMounted = true;
+
+    const openRequestedStory = async () => {
+      try {
+        const response = await getStories();
+        const stories = response?.stories || [];
+
+        const targetStory = stories.find((story) => story._id === openStoryId);
+
+        if (!isMounted) return;
+
+        if (!targetStory) {
+          console.warn("This story is no longer available.");
+          return;
+        }
+
+        setSelectedStoryGroup({
+          author: targetStory.author,
+          stories: [targetStory],
+        });
+
+        setIsStoryViewerOpen(true);
+      } catch (error) {
+        console.error("Failed to open the requested story:", error);
+      } finally {
+        if (isMounted) {
+          navigate(location.pathname, {
+            replace: true,
+            state: null,
+          });
+        }
+      }
+    };
+
+    openRequestedStory();
+
+    return () => {
+      isMounted = false;
+    };
+  }, [location.state, location.pathname, navigate]);
 
   useEffect(() => {
     fetchPosts();
