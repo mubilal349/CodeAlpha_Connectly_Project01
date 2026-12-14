@@ -16,6 +16,7 @@ import followRoutes from "./routes/followRoutes.js";
 import notificationRoutes from "./routes/notificationRoutes.js";
 import messageRoutes from "./routes/messageRoutes.js";
 import blockRoutes from "./routes/blockRoutes.js";
+import storyRoutes from "./routes/storyRoutes.js";
 
 import protect from "./middleware/authMiddleware.js";
 
@@ -43,6 +44,7 @@ app.use("/api/feed", feedRoutes);
 app.use("/api/notifications", notificationRoutes);
 app.use("/api/messages", messageRoutes);
 app.use("/api/blocks", blockRoutes);
+app.use("/api/stories", storyRoutes);
 
 app.get("/api/auth/me", protect, (req, res) => {
   res.status(200).json({

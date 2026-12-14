@@ -1,9 +1,11 @@
 import User from "../models/User.js";
+import { getBlockStatus } from "./blockUtils.js";
 
 /**
- * Check whether a viewer can access another user's private content.
+ * Check whether a viewer can access another user's content.
  *
  * Access is granted when:
+ * - Neither user has blocked the other.
  * - The account is public.
  * - The viewer owns the account.
  * - The viewer is an approved follower.
@@ -27,6 +29,19 @@ export const canViewUserContent = async (viewerId, targetUserId) => {
     const isOwner =
       viewerId && viewerId.toString() === targetUser._id.toString();
 
+    // Check whether either user has blocked the other.
+    if (viewerId && !isOwner) {
+      const blockStatus = await getBlockStatus(viewerId, targetUser._id);
+
+      if (blockStatus.isBlocked) {
+        return {
+          allowed: false,
+          reason: "You cannot access this content because a block is active.",
+          user: targetUser,
+        };
+      }
+    }
+
     const isPublic = !targetUser.isPrivate;
 
     const isFollower =
@@ -35,7 +50,7 @@ export const canViewUserContent = async (viewerId, targetUserId) => {
         (followerId) => followerId.toString() === viewerId.toString(),
       );
 
-    const allowed = isPublic || isOwner || isFollower;
+    const allowed = Boolean(isPublic || isOwner || isFollower);
 
     return {
       allowed,

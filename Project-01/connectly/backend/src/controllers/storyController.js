@@ -1,0 +1,287 @@
+import mongoose from "mongoose";
+
+import Story from "../models/Story.js";
+import uploadToCloudinary from "../services/cloudinaryService.js";
+import { canViewUserContent } from "../utils/privacyUtils.js";
+
+// Create a new story
+export const createStory = async (req, res) => {
+  try {
+    const caption = req.body?.caption || "";
+
+    // Validate caption
+    if (caption !== undefined && typeof caption !== "string") {
+      return res.status(400).json({
+        success: false,
+        message: "Story caption must be text.",
+      });
+    }
+
+    const cleanCaption = caption?.trim() || "";
+
+    if (cleanCaption.length > 500) {
+      return res.status(400).json({
+        success: false,
+        message: "Story caption cannot exceed 500 characters.",
+      });
+    }
+
+    // Require an uploaded image
+    if (!req.file) {
+      return res.status(400).json({
+        success: false,
+        message: "Please upload an image for your story.",
+      });
+    }
+
+    // Upload image to Cloudinary
+    const uploadedImage = await uploadToCloudinary(
+      req.file.buffer,
+      "connectly/stories",
+    );
+
+    // Create story in MongoDB
+    const story = await Story.create({
+      image: uploadedImage.url,
+      caption: cleanCaption,
+      author: req.user._id,
+    });
+
+    const populatedStory = await Story.findById(story._id).populate(
+      "author",
+      "username fullName avatar",
+    );
+
+    return res.status(201).json({
+      success: true,
+      message: "Story created successfully!",
+      story: populatedStory,
+    });
+  } catch (error) {
+    console.error("Create Story Error:", error);
+
+    if (error.name === "ValidationError") {
+      return res.status(400).json({
+        success: false,
+        message: error.message,
+      });
+    }
+
+    return res.status(500).json({
+      success: false,
+      message: "Server error while creating story.",
+    });
+  }
+};
+
+// Get all active stories the current viewer is allowed to access
+export const getStories = async (req, res) => {
+  try {
+    const viewerId = req.user?._id || null;
+
+    const stories = await Story.find({
+      expiresAt: { $gt: new Date() },
+    })
+      .populate("author", "username fullName avatar")
+      .sort({ createdAt: -1 });
+
+    // Enforce account privacy and block restrictions
+    const accessResults = await Promise.all(
+      stories.map((story) => {
+        if (!story.author?._id) {
+          return Promise.resolve({ allowed: false });
+        }
+
+        return canViewUserContent(viewerId, story.author._id);
+      }),
+    );
+
+    const accessibleStories = stories.filter(
+      (story, index) => accessResults[index].allowed,
+    );
+
+    return res.status(200).json({
+      success: true,
+      message: "Stories retrieved successfully!",
+      count: accessibleStories.length,
+      stories: accessibleStories,
+    });
+  } catch (error) {
+    console.error("Get Stories Error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Server error while fetching stories.",
+    });
+  }
+};
+
+// Get a single active story
+export const getStoryById = async (req, res) => {
+  try {
+    const { id } = req.params;
+
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid story ID.",
+      });
+    }
+
+    const story = await Story.findOne({
+      _id: id,
+      expiresAt: { $gt: new Date() },
+    }).populate("author", "username fullName avatar");
+
+    if (!story || !story.author) {
+      return res.status(404).json({
+        success: false,
+        message: "Story not found or has expired.",
+      });
+    }
+
+    const access = await canViewUserContent(
+      req.user?._id || null,
+      story.author._id,
+    );
+
+    if (!access.allowed) {
+      return res.status(403).json({
+        success: false,
+        message: access.reason,
+      });
+    }
+
+    const isOwner = story.author._id.toString() === req.user._id.toString();
+
+    // Only the owner can see the list of viewers
+    if (isOwner) {
+      await story.populate({
+        path: "viewers",
+        select: "username fullName avatar",
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: "Story retrieved successfully!",
+      story,
+      viewersCount: story.viewers.length,
+    });
+  } catch (error) {
+    console.error("Get Story By ID Error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Server error while fetching story.",
+    });
+  }
+};
+
+// Record a story view
+export const viewStory = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const viewerId = req.user._id;
+
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid story ID.",
+      });
+    }
+
+    const story = await Story.findOne({
+      _id: id,
+      expiresAt: { $gt: new Date() },
+    });
+
+    if (!story) {
+      return res.status(404).json({
+        success: false,
+        message: "Story not found or has expired.",
+      });
+    }
+
+    const access = await canViewUserContent(viewerId, story.author);
+
+    if (!access.allowed) {
+      return res.status(403).json({
+        success: false,
+        message: access.reason,
+      });
+    }
+
+    const isOwner = story.author.toString() === viewerId.toString();
+
+    // Owners viewing their own stories do not count as viewers.
+    if (!isOwner) {
+      await Story.updateOne(
+        { _id: story._id },
+        { $addToSet: { viewers: viewerId } },
+      );
+    }
+
+    const updatedStory = await Story.findById(story._id);
+
+    return res.status(200).json({
+      success: true,
+      message: isOwner
+        ? "Your own story was opened."
+        : "Story view recorded successfully!",
+      hasViewed: !isOwner,
+      viewersCount: updatedStory.viewers.length,
+    });
+  } catch (error) {
+    console.error("View Story Error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Server error while recording story view.",
+    });
+  }
+};
+
+// Delete a story
+export const deleteStory = async (req, res) => {
+  try {
+    const { id } = req.params;
+
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid story ID.",
+      });
+    }
+
+    const story = await Story.findById(id);
+
+    if (!story) {
+      return res.status(404).json({
+        success: false,
+        message: "Story not found.",
+      });
+    }
+
+    if (story.author.toString() !== req.user._id.toString()) {
+      return res.status(403).json({
+        success: false,
+        message: "You are not authorized to delete this story.",
+      });
+    }
+
+    await story.deleteOne();
+
+    return res.status(200).json({
+      success: true,
+      message: "Story deleted successfully!",
+    });
+  } catch (error) {
+    console.error("Delete Story Error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Server error while deleting story.",
+    });
+  }
+};
