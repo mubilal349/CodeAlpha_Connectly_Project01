@@ -22,8 +22,15 @@ const notificationSchema = new mongoose.Schema(
         "follow_request_accepted",
         "like",
         "comment",
+        "story_like",
       ],
       required: true,
+    },
+
+    story: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Story",
+      default: null,
     },
 
     post: {
