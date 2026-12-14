@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Plus, RefreshCw, AlertCircle } from "lucide-react";
 
 import { getStories } from "../../services/storyService";
 import { getStoredUser } from "../../utils/auth";
 
-function StoriesBar({ onAddStory, refreshKey }) {
+function StoriesBar({ onAddStory, onOpenStory, refreshKey }) {
   const [stories, setStories] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -36,18 +36,75 @@ function StoriesBar({ onAddStory, refreshKey }) {
     fetchStories();
   }, [fetchStories, refreshKey]);
 
-  const ownStories = stories.filter(
-    (story) => String(story.author?._id) === String(currentUserId),
+  // Group stories by their author's ID.
+  const groupedStories = useMemo(() => {
+    const groups = new Map();
+
+    stories.forEach((story) => {
+      const authorId = story.author?._id;
+
+      if (!authorId) return;
+
+      const key = String(authorId);
+
+      if (!groups.has(key)) {
+        groups.set(key, {
+          author: story.author,
+          stories: [],
+        });
+      }
+
+      groups.get(key).stories.push(story);
+    });
+
+    return Array.from(groups.values());
+  }, [stories]);
+
+  const ownStoryGroup = groupedStories.find(
+    (group) => String(group.author?._id) === String(currentUserId),
   );
 
-  const otherStories = stories.filter(
-    (story) => String(story.author?._id) !== String(currentUserId),
+  const otherStoryGroups = groupedStories.filter(
+    (group) => String(group.author?._id) !== String(currentUserId),
   );
 
   const avatarFallback =
     "https://ui-avatars.com/api/?name=User&background=2563eb&color=fff";
 
   const getAvatar = (user) => user?.avatar || avatarFallback;
+
+  const handleOpenStory = (group) => {
+    if (!group?.stories?.length || !onOpenStory) return;
+
+    onOpenStory(group);
+  };
+
+  const renderStoryAvatar = (group, isOwnStory = false) => (
+    <button
+      key={group.author._id}
+      type="button"
+      onClick={() => handleOpenStory(group)}
+      aria-label={`View ${isOwnStory ? "your" : `${group.author?.username || "user"}'s`} stories`}
+      className="flex w-16 shrink-0 flex-col items-center gap-2 rounded-xl text-center outline-none transition hover:scale-105 focus-visible:ring-2 focus-visible:ring-blue-500"
+    >
+      <div className="rounded-full bg-gradient-to-tr from-pink-500 via-purple-500 to-orange-400 p-[2.5px]">
+        <div className="rounded-full bg-white p-[2px] dark:bg-slate-900">
+          <img
+            src={getAvatar(group.author)}
+            alt={isOwnStory ? "Your story" : group.author?.username || "User"}
+            className="h-14 w-14 rounded-full object-cover"
+            loading="lazy"
+          />
+        </div>
+      </div>
+
+      <span className="w-full truncate text-center text-xs font-semibold text-slate-700 dark:text-slate-300">
+        {isOwnStory
+          ? "Your stories"
+          : group.author?.username || group.author?.fullName || "User"}
+      </span>
+    </button>
+  );
 
   return (
     <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900 sm:p-5">
@@ -117,45 +174,10 @@ function StoriesBar({ onAddStory, refreshKey }) {
           </button>
 
           {/* Your Existing Stories */}
-          {ownStories.length > 0 && (
-            <div className="flex w-16 shrink-0 flex-col items-center gap-2">
-              <div className="rounded-full bg-gradient-to-tr from-blue-500 via-indigo-500 to-purple-500 p-[2.5px]">
-                <div className="rounded-full bg-white p-[2px] dark:bg-slate-900">
-                  <img
-                    src={getAvatar(currentUser)}
-                    alt="Your story"
-                    className="h-14 w-14 rounded-full object-cover"
-                  />
-                </div>
-              </div>
-
-              <span className="w-full truncate text-center text-xs font-semibold text-slate-700 dark:text-slate-300">
-                Your stories
-              </span>
-            </div>
-          )}
+          {ownStoryGroup && renderStoryAvatar(ownStoryGroup, true)}
 
           {/* Other Users' Stories */}
-          {otherStories.map((story) => (
-            <div
-              key={story._id}
-              className="flex w-16 shrink-0 flex-col items-center gap-2"
-            >
-              <div className="rounded-full bg-gradient-to-tr from-pink-500 via-purple-500 to-orange-400 p-[2.5px]">
-                <div className="rounded-full bg-white p-[2px] dark:bg-slate-900">
-                  <img
-                    src={getAvatar(story.author)}
-                    alt={story.author?.username || "User"}
-                    className="h-14 w-14 rounded-full object-cover"
-                  />
-                </div>
-              </div>
-
-              <span className="w-full truncate text-center text-xs font-semibold text-slate-700 dark:text-slate-300">
-                {story.author?.username || story.author?.fullName || "User"}
-              </span>
-            </div>
-          ))}
+          {otherStoryGroups.map((group) => renderStoryAvatar(group))}
 
           {!loading && stories.length === 0 && !error && (
             <p className="self-center py-3 text-sm text-slate-500 dark:text-slate-400">

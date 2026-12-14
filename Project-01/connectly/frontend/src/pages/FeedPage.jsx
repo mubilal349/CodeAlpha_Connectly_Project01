@@ -14,6 +14,7 @@ import CreatePost from "../components/feed/CreatePost";
 import PostCard from "../components/feed/PostCard";
 import StoriesBar from "../components/stories/StoriesBar";
 import CreateStoryModal from "../components/stories/CreateStoryModal";
+import StoryViewer from "../components/stories/StoryViewer";
 
 import { getAllPosts } from "../services/postService";
 import { getSavedPosts } from "../services/savedPostService";
@@ -26,6 +27,10 @@ function FeedPage() {
   // Stories state
   const [isCreateStoryOpen, setIsCreateStoryOpen] = useState(false);
   const [storiesRefreshKey, setStoriesRefreshKey] = useState(0);
+
+  // Story Viewers state
+  const [isStoryViewerOpen, setIsStoryViewerOpen] = useState(false);
+  const [selectedStoryGroup, setSelectedStoryGroup] = useState(null);
 
   const fetchPosts = useCallback(async () => {
     try {
@@ -78,6 +83,33 @@ function FeedPage() {
   // Called after a story is successfully created.
   const handleStoryCreated = () => {
     setStoriesRefreshKey((currentKey) => currentKey + 1);
+  };
+
+  // Story viwers handler
+  const handleOpenStory = (group) => {
+    setSelectedStoryGroup(group);
+    setIsStoryViewerOpen(true);
+  };
+
+  const handleCloseStory = () => {
+    setIsStoryViewerOpen(false);
+    setSelectedStoryGroup(null);
+  };
+
+  const handleStoryDeleted = (storyId) => {
+    setStoriesRefreshKey((previous) => previous + 1);
+
+    setSelectedStoryGroup((previous) => {
+      if (!previous) return null;
+
+      const remainingStories = previous.stories.filter(
+        (story) => story._id !== storyId,
+      );
+
+      return remainingStories.length
+        ? { ...previous, stories: remainingStories }
+        : null;
+    });
   };
 
   return (
@@ -145,9 +177,9 @@ function FeedPage() {
       {/* Stories */}
       <StoriesBar
         onAddStory={() => setIsCreateStoryOpen(true)}
+        onOpenStory={handleOpenStory}
         refreshKey={storiesRefreshKey}
       />
-
       {/* Create Story Modal */}
       <CreateStoryModal
         isOpen={isCreateStoryOpen}
@@ -271,6 +303,15 @@ function FeedPage() {
           )}
         </div>
       )}
+
+      {/* Stories Viewers */}
+
+      <StoryViewer
+        isOpen={isStoryViewerOpen}
+        storyGroup={selectedStoryGroup}
+        onClose={handleCloseStory}
+        onStoryDeleted={handleStoryDeleted}
+      />
     </div>
   );
 }
