@@ -42,6 +42,14 @@ const storySchema = new mongoose.Schema(
       },
     ],
 
+    // Users who liked this story.
+    likes: [
+      {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: "User",
+      },
+    ],
+
     expiresAt: {
       type: Date,
       default: () => new Date(Date.now() + 24 * 60 * 60 * 1000),
@@ -58,6 +66,9 @@ storySchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
 
 // Efficiently retrieve active stories belonging to a user.
 storySchema.index({ author: 1, expiresAt: 1 });
+
+// Efficiently retrieve stories by likes.
+storySchema.index({ likes: 1 });
 
 const Story = mongoose.model("Story", storySchema);
 

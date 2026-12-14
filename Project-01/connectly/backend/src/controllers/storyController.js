@@ -9,7 +9,6 @@ export const createStory = async (req, res) => {
   try {
     const caption = req.body?.caption || "";
 
-    // Validate caption
     if (caption !== undefined && typeof caption !== "string") {
       return res.status(400).json({
         success: false,
@@ -26,7 +25,6 @@ export const createStory = async (req, res) => {
       });
     }
 
-    // Require an uploaded image
     if (!req.file) {
       return res.status(400).json({
         success: false,
@@ -34,13 +32,11 @@ export const createStory = async (req, res) => {
       });
     }
 
-    // Upload image to Cloudinary
     const uploadedImage = await uploadToCloudinary(
       req.file.buffer,
       "connectly/stories",
     );
 
-    // Create story in MongoDB
     const story = await Story.create({
       image: uploadedImage.url,
       caption: cleanCaption,
@@ -85,7 +81,6 @@ export const getStories = async (req, res) => {
       .populate("author", "username fullName avatar")
       .sort({ createdAt: -1 });
 
-    // Enforce account privacy and block restrictions
     const accessResults = await Promise.all(
       stories.map((story) => {
         if (!story.author?._id) {
@@ -140,10 +135,9 @@ export const getStoryById = async (req, res) => {
       });
     }
 
-    const access = await canViewUserContent(
-      req.user?._id || null,
-      story.author._id,
-    );
+    const viewerId = req.user._id;
+
+    const access = await canViewUserContent(viewerId, story.author._id);
 
     if (!access.allowed) {
       return res.status(403).json({
@@ -152,21 +146,36 @@ export const getStoryById = async (req, res) => {
       });
     }
 
-    const isOwner = story.author._id.toString() === req.user._id.toString();
+    const isOwner = story.author._id.toString() === viewerId.toString();
 
-    // Only the owner can see the list of viewers
+    // Only the owner can see the lists of viewers and users who liked the story.
     if (isOwner) {
-      await story.populate({
-        path: "viewers",
-        select: "username fullName avatar",
-      });
+      await story.populate([
+        {
+          path: "viewers",
+          select: "username fullName avatar",
+        },
+        {
+          path: "likes",
+          select: "username fullName avatar",
+        },
+      ]);
     }
+
+    const likes = story.likes || [];
+
+    const hasLiked = likes.some((user) => {
+      const userId = user?._id || user;
+      return userId.toString() === viewerId.toString();
+    });
 
     return res.status(200).json({
       success: true,
       message: "Story retrieved successfully!",
       story,
       viewersCount: story.viewers.length,
+      likesCount: likes.length,
+      hasLiked,
     });
   } catch (error) {
     console.error("Get Story By ID Error:", error);
@@ -214,7 +223,6 @@ export const viewStory = async (req, res) => {
 
     const isOwner = story.author.toString() === viewerId.toString();
 
-    // Owners viewing their own stories do not count as viewers.
     if (!isOwner) {
       await Story.updateOne(
         { _id: story._id },
@@ -238,6 +246,138 @@ export const viewStory = async (req, res) => {
     return res.status(500).json({
       success: false,
       message: "Server error while recording story view.",
+    });
+  }
+};
+
+// Like a story
+export const likeStory = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const userId = req.user._id;
+
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid story ID.",
+      });
+    }
+
+    const story = await Story.findOne({
+      _id: id,
+      expiresAt: { $gt: new Date() },
+    });
+
+    if (!story) {
+      return res.status(404).json({
+        success: false,
+        message: "Story not found or has expired.",
+      });
+    }
+
+    const access = await canViewUserContent(userId, story.author);
+
+    if (!access.allowed) {
+      return res.status(403).json({
+        success: false,
+        message: access.reason,
+      });
+    }
+
+    if (story.author.toString() === userId.toString()) {
+      return res.status(400).json({
+        success: false,
+        message: "You cannot like your own story.",
+      });
+    }
+
+    // $addToSet prevents duplicate likes.
+    await Story.updateOne(
+      {
+        _id: story._id,
+        expiresAt: { $gt: new Date() },
+      },
+      {
+        $addToSet: { likes: userId },
+      },
+    );
+
+    const updatedStory = await Story.findById(story._id).select("likes");
+
+    return res.status(200).json({
+      success: true,
+      message: "Story liked successfully!",
+      hasLiked: true,
+      likesCount: updatedStory.likes.length,
+    });
+  } catch (error) {
+    console.error("Like Story Error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Server error while liking story.",
+    });
+  }
+};
+
+// Unlike a story
+export const unlikeStory = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const userId = req.user._id;
+
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid story ID.",
+      });
+    }
+
+    const story = await Story.findOne({
+      _id: id,
+      expiresAt: { $gt: new Date() },
+    });
+
+    if (!story) {
+      return res.status(404).json({
+        success: false,
+        message: "Story not found or has expired.",
+      });
+    }
+
+    const access = await canViewUserContent(userId, story.author);
+
+    if (!access.allowed) {
+      return res.status(403).json({
+        success: false,
+        message: access.reason,
+      });
+    }
+
+    await Story.updateOne(
+      {
+        _id: story._id,
+        expiresAt: { $gt: new Date() },
+      },
+      {
+        $pull: { likes: userId },
+      },
+    );
+
+    const updatedStory = await Story.findById(story._id).select("likes");
+
+    return res.status(200).json({
+      success: true,
+      message: "Story unliked successfully!",
+      hasLiked: false,
+      likesCount: updatedStory.likes.length,
+    });
+  } catch (error) {
+    console.error("Unlike Story Error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Server error while unliking story.",
     });
   }
 };

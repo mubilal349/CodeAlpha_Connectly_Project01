@@ -5,6 +5,8 @@ import {
   getStories,
   getStoryById,
   viewStory,
+  likeStory,
+  unlikeStory,
   deleteStory,
 } from "../controllers/storyController.js";
 
@@ -26,6 +28,12 @@ router.post("/", protect, upload.single("image"), createStory);
 
 // Record a story view
 router.post("/:id/view", protect, viewStory);
+
+// Like a story
+router.post("/:id/like", protect, likeStory);
+
+// Unlike a story
+router.delete("/:id/like", protect, unlikeStory);
 
 // Delete your own story
 router.delete("/:id", protect, deleteStory);
